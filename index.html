@@ -149,7 +149,7 @@ textarea{width:100%;min-height:140px;background:#0d0f13;color:var(--ink);border:
   <div>
     <h2>Placement log</h2>
     <p class="note" style="margin-bottom:10px">Every piece you place is one "move": the piece, rotation, spin, clear, attack, kick test and bag position, plus the board after it. Copy the log as JSON to feed your evaluator, or grab the current position.</p>
-    <div class="btns"><button type="button" id="copy-log">Copy log (JSON)</button><button type="button" id="copy-pos">Copy current position</button><button type="button" id="to-lab">Edit this board in the lab</button></div>
+    <div class="btns"><button type="button" id="copy-log">Copy log (JSON)</button><button type="button" id="copy-timeline">Copy timeline (JSON)</button><button type="button" id="copy-pos">Copy current position</button><button type="button" id="to-lab">Edit this board in the lab</button></div>
     <p class="note" id="copy-msg" aria-live="polite"></p>
     <textarea id="copy-box" hidden aria-label="Copied text"></textarea>
     <div class="scroll"><table id="log"><thead><tr><th>#</th><th>Piece</th><th>Clear</th><th>Atk</th><th>Kick</th><th>Bag</th></tr></thead><tbody id="log-body"></tbody></table></div>
@@ -164,6 +164,8 @@ textarea{width:100%;min-height:140px;background:#0d0f13;color:var(--ink);border:
 <script src="engine.js"></script>
 <script src="draw.js"></script>
 <script src="bot.js"></script>
+<script src="evaluator/timeline.js"></script>
+<script src="evaluator/adapters/stacklab.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -360,6 +360,19 @@
     }
   }
   $('copy-log').addEventListener('click', () => copyText(JSON.stringify({ seed: player.seed, rules: player.rules, events: player.events }), 'Log'));
+  // The current (or last) round as an evaluator MatchTimeline (evaluator/timeline.js).
+  // A timeline has two players, so this needs the bot opponent; it returns null otherwise.
+  function timeline() {
+    if (!player || !opp) return null;
+    const startBoard = mapBoard ? mapBoard.slice(E.SPAWN_Y).map(row => row.map(v => v || '.').join('')) : undefined;
+    return window.StackLabAdapter.fromGames(player, opp, { names: ['you', 'bot'], startBoard });
+  }
+  $('copy-timeline').addEventListener('click', () => {
+    const tl = timeline();
+    if (tl) { copyText(JSON.stringify(tl), 'Timeline'); return; }
+    $('copy-box').hidden = true;
+    $('copy-msg').textContent = 'A timeline needs two players. Set the opponent to the bot and play a round first.';
+  });
   $('copy-pos').addEventListener('click', () => copyText(JSON.stringify(player.snapshot(), null, 1), 'Position'));
 
   // ---------- SRS lab hand-off ----------
@@ -408,7 +421,7 @@
   $('reset-settings').addEventListener('click', () => { S = merge({}); save(); syncForm(); hud(); });
 
   // ---------- boot ----------
-  window.stackLab = { engine: E, bot: B, get player() { return player; }, get opponent() { return opp; }, get settings() { return S; } };
+  window.stackLab = { engine: E, bot: B, get player() { return player; }, get opponent() { return opp; }, get settings() { return S; }, timeline };
   function start(d) {
     if (d && d.S) S = merge(d.S);
     if (d && d.score) score = d.score;
