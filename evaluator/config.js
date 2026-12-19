@@ -59,6 +59,23 @@
       ready: 3.001,
       pace: { windowFrames: 600, perLine: 0.1667 },
       netGarbage: 0.1044
+    },
+
+    // Move grading (grade.js). Losses are in win chance (0..1) for the player who moved,
+    // after the look-ahead, using evalFitted. Settled before any grading run.
+    grading: {
+      earlySeconds: 20,       // placements before this aren't searched or graded (the eval isn't shown reliable there)
+      lostBelow: 0.10,        // best move found under this win chance: a lost position, not graded
+      depth: 5,               // placements per look-ahead line: this piece plus 4 more, all visible
+      screen: 12,             // moves given the full search in the first pass, by their 2-piece score (plus the played move)
+      width: 16,              // first pass: boards kept per step
+      recheckWidth: 32,       // second pass, for every placement the first pass grades Inaccuracy or worse; final
+      // chess.com's cutoffs: Best = the played move is the best found; then loss at most excellent, good, ...; Blunder above mistake.
+      cutoffs: { excellent: 0.02, good: 0.05, inaccuracy: 0.10, mistake: 0.20 },
+      missedAttack: { lines: 2 },              // an alternative with this much more attack (before cancelling)
+      misdrop: { nearLoss: 0.05, gap: 0.10 },  // the near move's own loss at most nearLoss, and at least gap better
+      kill: { preSafeRows: 2 },                // run the kill test only if the opponent would have at most this many safe rows
+      great: { within: 0.02, gap: 0.10 }
     }
   };
 

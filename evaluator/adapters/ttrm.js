@@ -161,17 +161,24 @@ const clearTypeFor = (piece, spin, lines) => T.clearTypeOf(piece === 'T' ? spin 
 // - spawn: when a piece appears from the queue (not from hold), before any hold: piece in play, hold, queue.
 // - pre: inside the lock, at its first step (connect), before the board changes: garbage queue, frame and
 //   subframe, garbage multiplier, RNG, stats. hard = the piece was hard dropped (false = locked by lock delay).
+// - opp: the opponent at that moment, for the grader's kill test (evaluator/grade.js): their latest spawn snapshot
+//   (piece in play, hold, queue) and their engine now (board, garbage queue). Within a frame player 0 ticks first,
+//   so for player 0's lock the opponent's engine is still at the end of the previous frame.
 function capturePositions(s) {
   const engine = s.engine;
   s.positions = [];
-  let spawn = engine.snapshot();   // the first piece spawned in the constructor, before any listener existed
+  s.spawnSnap = engine.snapshot();   // the first piece spawned in the constructor, before any listener existed
   let hard = false;
-  engine.events.on('falling.new', e => { if (!e.isHold) spawn = engine.snapshot(); });
+  engine.events.on('falling.new', e => { if (!e.isHold) s.spawnSnap = engine.snapshot(); });
   const hardDrop = engine.hardDrop;
   engine.hardDrop = function () { hard = true; return hardDrop.apply(this, arguments); };
   const connect = engine.connect;
   engine.connect = function () {
-    s.positions.push({ spawn, pre: engine.snapshot(), hard, options: s.opts, initializer: engine.initializer });
+    const o = s.other;
+    const opp = o && o.spawnSnap
+      ? { spawn: o.spawnSnap, now: o.engine.snapshot(), toppedOut: o.engine.toppedOut, options: o.opts, initializer: o.engine.initializer }
+      : null;
+    s.positions.push({ spawn: s.spawnSnap, pre: engine.snapshot(), hard, options: s.opts, initializer: engine.initializer, opp });
     hard = false;
     return connect.apply(this, arguments);
   };
