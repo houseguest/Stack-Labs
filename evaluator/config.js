@@ -41,6 +41,24 @@
       pace: { windowFrames: 600, perLine: 0.3 },
       // Per line of attack made so far (so the term is perLine * the attack difference); most of it already shows on the boards.
       netGarbage: 0.25
+    },
+
+    // The M6 fit: same format and features as `eval`, weights fitted on the learning
+    // side of the split only (164 rounds, 17 groups), candidate D (space split, danger zone = last 6 rows, lambda 0.1).
+    // Frozen: don't refit after the final or top test. bumpiness is 0 because the data wanted it to help, the
+    // opposite sign from M3, and signs are limited. `eval` (M3) stays the default until the tests are in.
+    evalFitted: {
+      linesFor3to1: 10,
+      space: { rows: 20, dangerRows: 6, dangerExtra: 0.4814, perRow: 0.3551 },
+      dirtyRow: 0.2188,
+      bumpiness: 0,
+      surge: 0.4942,
+      b2b: 0.9517,
+      combo: { perLevel: 0.1287, max: 0.7722 },
+      wellRows: { perRow: 0.5556, maxRows: 8 },
+      ready: 3.001,
+      pace: { windowFrames: 600, perLine: 0.1667 },
+      netGarbage: 0.1044
     }
   };
 

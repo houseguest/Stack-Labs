@@ -166,8 +166,10 @@
       surge: ps.surge, b2b: ps.b2b, combo: ps.combo, ready,
       recentOutput: ps.recentOutput, recentPieces: ps.recentPieces, attack: ps.attack
     };
+    // space.perRow (M6) weights the straight-line part of space; M3's config has no perRow, so it's 1 there.
+    const perRow = 'perRow' in w.space ? w.space.perRow : 1;
     const values = {
-      space: safeRows - w.space.dangerExtra * Math.max(0, w.space.dangerRows - safeRows),
+      space: perRow * safeRows - w.space.dangerExtra * Math.max(0, w.space.dangerRows - safeRows),
       dirtyRows: -w.dirtyRow * dirty,
       bumpiness: -w.bumpiness * bump,
       surge: w.surge * (ps.surge || 0),
@@ -178,7 +180,18 @@
       pace: w.pace.perLine * ps.recentOutput,
       netGarbage: w.netGarbage * ps.attack
     };
+    // Optional early factor (M6): every value times a factor rising in a straight line from startFactor at frame 0
+    // to 1 at fullAtFrames. The same factor applies to both players, so swapping still negates every term exactly.
+    if (w.early) {
+      const g = earlyFactor(frame, w.early);
+      for (const k of Object.keys(values)) values[k] *= g;
+    }
     return { raw, values };
+  }
+
+  function earlyFactor(frame, early) {
+    const e = early.startFactor;
+    return e + (1 - e) * Math.min(1, frame / early.fullAtFrames);
   }
 
   // [P(player 0), P(player 1)] from player 0's advantage in lines. Computed from |lines| so that negating
@@ -289,7 +302,7 @@
   }
 
   const api = {
-    TERMS, evaluate, features, winChance, positionAfter, positionAtFrame, evalRound, queueAfter,
+    TERMS, evaluate, features, earlyFactor, winChance, positionAfter, positionAtFrame, evalRound, queueAfter,
     columnHeights, dirtyRows, bumpiness, wellRows, quadWell, tsdSlot, readyAttack
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
