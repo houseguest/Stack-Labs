@@ -5,9 +5,13 @@
      and refused a second time (logged in replays/m6-tests.json) unless --again, which the output then says.
    Compares the frozen model with M3, net garbage (M3 scale) and always 50%: main score (time-averaged log loss),
    early guard (t < 20 s), verdict (pass / fail / inconclusive), then Brier, leader won, time bins, calibration and
-   M3's checkpoints. Intervals resample whole groups. Results also go to replays/m6-test-<side>.json. */
+   M3's checkpoints. Intervals resample whole groups.
+   Saved in replays/: everything printed (m6-test-<side>.md, written even if the run crashes) and the key numbers
+   (m6-test-<side>.json). A test run never overwrites an earlier report: a repeat gets m6-test-<side>-run2.* and so on.
+   The learning rehearsal overwrites its own files. */
 'use strict';
 const fs = require('fs');
+const util = require('util');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const C = require('./calibrate.js');
@@ -39,6 +43,13 @@ if (!guard.ok) {
   console.error(`Refused: ${guard.reason}.`);
   process.exit(1);
 }
+
+// From here on, everything printed is also kept and saved (the guard has passed, so this is a real run).
+const OUT_BASE = C.reportBase(path.join(ROOT, 'replays'), side, guard.rehearsal);
+const printed = [];
+const consoleLog = console.log;
+console.log = (...args) => { printed.push(util.format(...args)); consoleLog(...args); };
+process.on('exit', () => fs.writeFileSync(OUT_BASE + '.md', printed.join('\n') + '\n'));
 
 const f3 = x => (x === null || x === undefined ? '–' : x.toFixed(3));
 const ci = b => `${f3(b.mean)} [${f3(b.lo)}, ${f3(b.hi)}]`;
@@ -115,14 +126,20 @@ const mainFrozen = S.reduce((t, x) => t + x.main, 0) / nR;
 if (guard.rehearsal) {
   const fitFile = path.join(ROOT, 'replays', 'm6-fit.json');
   if (fs.existsSync(fitFile)) {
-    const want = JSON.parse(fs.readFileSync(fitFile, 'utf8')).frozenInSample;
-    const ok = Math.abs(want - mainFrozen) < 1e-9;
-    console.log(`\nRehearsal consistency: main score through eval.js ${mainFrozen.toFixed(9)}, fit-eval.js's in-sample score ${want.toFixed(9)}: ${ok ? 'match' : 'MISMATCH'}.`);
-    if (!ok) process.exitCode = 1;
+    const fit = JSON.parse(fs.readFileSync(fitFile, 'utf8'));
+    const want = fit.frozenInSample;
+    if (fit.moments !== rows.n) {
+      // The learning moments changed after the fit (for example the end-time fix added one), so the scores can't match exactly.
+      console.log(`\nRehearsal consistency: not comparable: fit-eval.js scored ${fit.moments} moments, this run has ${rows.n} (main score ${mainFrozen.toFixed(9)} vs ${want.toFixed(9)} at the fit).`);
+    } else {
+      const ok = Math.abs(want - mainFrozen) < 1e-9;
+      console.log(`\nRehearsal consistency: main score through eval.js ${mainFrozen.toFixed(9)}, fit-eval.js's in-sample score ${want.toFixed(9)}: ${ok ? 'match' : 'MISMATCH'}.`);
+      if (!ok) process.exitCode = 1;
+    }
   }
 }
 
-fs.writeFileSync(path.join(ROOT, 'replays', `m6-test-${side}.json`), JSON.stringify({
+fs.writeFileSync(OUT_BASE + '.json', JSON.stringify({
   side, rehearsal: guard.rehearsal, repeat: guard.repeat, commit, when: new Date().toISOString(), rounds: nR, groups: nG,
   main: preds.map(([name], k) => ({ name, ...C.bootstrap(scores[k].map(x => x.main), groups) })), diffs, early, verdict: v
 }, null, 2));

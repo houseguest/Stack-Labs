@@ -290,6 +290,20 @@ test('run guard: the learning rehearsal always runs; final/top refuse uncommitte
   assert.ok(C.guardRun({ side: 'top', log }).ok);
 });
 
+test('saved test reports are never overwritten; the rehearsal reuses its own name', () => {
+  const os = require('os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reports-'));
+  const at = n => path.join(dir, n);
+  assert.strictEqual(C.reportBase(dir, 'final', false), at('m6-test-final'));
+  fs.writeFileSync(at('m6-test-final.json'), '{}');
+  assert.strictEqual(C.reportBase(dir, 'final', false), at('m6-test-final-run2'));
+  fs.writeFileSync(at('m6-test-final-run2.md'), '');
+  assert.strictEqual(C.reportBase(dir, 'final', false), at('m6-test-final-run3'));
+  assert.strictEqual(C.reportBase(dir, 'top', false), at('m6-test-top'));
+  fs.writeFileSync(at('m6-test-learning.md'), '');
+  assert.strictEqual(C.reportBase(dir, 'learning', true), at('m6-test-learning'));
+});
+
 test('verdict: pass, fail and inconclusive', () => {
   const d = (mean, lo, hi) => ({ mean, lo, hi });
   const good = { m3: d(-0.2, -0.3, -0.1), net: d(-0.1, -0.2, -0.02), half: d(-0.1, -0.15, -0.05) };

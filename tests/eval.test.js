@@ -306,7 +306,7 @@ test('a player with no pieces (disconnect): no NaN', () => {
 // ---- 8: the fixture check and the worked example ----
 
 test('fixture check: the eval turns against player 0 before the end, because of board health', () => {
-  const ev = E.evalRound(stacklab);
+  const ev = E.evalRound(stacklab, CONFIG); // M3's weights: this check is from the M3 report
   const pts = ev.points.slice(1);
   let k = pts.length;
   while (k > 0 && pts[k - 1].p[0] < 0.5) k--; // pts[k..] are all below 50%, pts[k - 1] is not
@@ -341,10 +341,10 @@ test('worked example: after player 0\'s 33rd piece (35.22 s)', () => {
 // ---- 9: print-round ----
 
 test('print-round shows the eval column (and the terms with --terms), with no NaN', () => {
-  const text = formatRound(stacklab, CONFIG, { all: true });
+  const text = formatRound(stacklab, CONFIG, { all: true, m3: true });
   assert.ok(text.includes("eval = you's win chance after the placement"), text);
   assert.ok(/^\s*35\.22 s\s+you\s+33\s+O\s.*\s32%$/m.test(text), text);
-  const withTerms = formatRound(stacklab, CONFIG, { all: true, terms: true });
+  const withTerms = formatRound(stacklab, CONFIG, { all: true, terms: true, m3: true });
   assert.ok(/^\s*35\.22 s\s+you\s+33\s+O\s.*\s32%\s+-7\.5\s+-1\.0\s+-0\.3\s+\+1\.8$/m.test(withTerms), withTerms);
   for (const t of [text, withTerms, formatRound(ttrm, CONFIG, { all: true, terms: true })]) assert.ok(!/NaN|Infinity|undefined/.test(t));
 });
@@ -357,6 +357,31 @@ test('evalRound: a start point plus one per placement, with no round result in i
     assert.ok(!('winner' in ev) && !JSON.stringify(ev).includes('"reason"'));
     assertNoNaN(ev);
   }
+});
+
+// ---- M6: the fitted weights are the default for evalRound and print-round; M3 is an option ----
+
+test('evalRound, eval-round.js and print-round default to the fitted weights; --m3 / withWeights give M3', () => {
+  const fitted = E.evalRound(stacklab);
+  assert.deepStrictEqual(fitted.config, CONFIG.evalFitted);
+  assert.deepStrictEqual(E.evalRound(stacklab, E.withWeights(CONFIG, 'm3')).config, CONFIG.eval);
+  assert.deepStrictEqual(E.evalRound(stacklab, CONFIG).config, CONFIG.eval);
+  const i = stacklab.placements.findIndex(r => r.player === 0 && r.n === 33);
+  assert.deepStrictEqual(fitted.points[i + 1].p, E.evaluate(E.positionAfter(stacklab, i), E.FITTED).p);
+  const def = formatRound(stacklab, CONFIG, { all: true });
+  assert.ok(def.includes('M6 fitted weights; not shown reliable in the first 20 s'), def);
+  assert.ok(formatRound(stacklab, CONFIG, { all: true, m3: true }).includes("(M3's weights)"));
+  assert.notStrictEqual(def, formatRound(stacklab, CONFIG, { all: true, m3: true }));
+  assert.throws(() => E.withWeights(CONFIG, 'other'));
+  assertNoNaN(fitted);
+});
+
+test("evaluate() uses the weights it's given: check-eval.js passes CONFIG and keeps reporting M3", () => {
+  const pos = E.positionAfter(stacklab, 40);
+  assert.deepStrictEqual(E.evaluate(pos), E.evaluate(pos, CONFIG));
+  assert.notDeepStrictEqual(E.evaluate(pos, CONFIG).p, E.evaluate(pos, E.FITTED).p);
+  const src = fs.readFileSync(path.join(__dirname, '..', 'evaluator', 'check-eval.js'), 'utf8');
+  assert.ok(src.includes('E.evaluate(pos, CONFIG)') && !src.includes('withWeights') && !src.includes('FITTED'));
 });
 
 console.log(`\n${passed} tests passed`);

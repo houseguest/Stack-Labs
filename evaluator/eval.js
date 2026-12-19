@@ -26,8 +26,10 @@
 
    evaluate(position) -> { p: [p0, p1], lines, terms: { health, threat, tempo, pressure }, players: [features, features] }
      each term is { total, ...parts }, player 0's side in lines; the parts add up to total, the totals to lines.
-   evalRound(tl) -> { version, source, round, players, config, points }: the start position, then one point per
-     placement. The format is in docs/eval.md */
+   evalRound(tl, cfg = FITTED) -> { version, source, round, players, config, points }: the start position, then one point per
+     placement. The format is in docs/eval.md Its default weights are the M6 fit (config.js
+     evalFitted, docs/eval.md); pass withWeights(CONFIG, 'm3') or CONFIG for M3's. The fit isn't shown
+     to be reliable in the first 20 s of a round (M6 final test). */
 (function (root) {
   'use strict';
   const T = root.StackTimeline || require('./timeline.js');
@@ -287,7 +289,16 @@
     return build(tl, upto, frame, cfg);
   }
 
-  function evalRound(tl, cfg = CONFIG) {
+  // A config whose eval weights are the M6 fit (which = 'fitted', the default for evalRound and the CLIs) or M3's
+  // ('m3'). evaluate() itself uses cfg.eval as given, so check-eval.js, which passes CONFIG, keeps reporting M3.
+  // A config without evalFitted (a hand-made one) keeps its own eval weights.
+  function withWeights(cfg, which = 'fitted') {
+    if (which !== 'fitted' && which !== 'm3') throw new Error("weights must be 'fitted' or 'm3'");
+    return which === 'fitted' && cfg.evalFitted ? Object.assign({}, cfg, { eval: cfg.evalFitted }) : cfg;
+  }
+  const FITTED = withWeights(CONFIG);
+
+  function evalRound(tl, cfg = FITTED) {
     const points = [];
     for (let i = -1; i < tl.placements.length; i++) {
       const r = i >= 0 ? tl.placements[i] : null;
@@ -302,7 +313,7 @@
   }
 
   const api = {
-    TERMS, evaluate, features, earlyFactor, winChance, positionAfter, positionAtFrame, evalRound, queueAfter,
+    TERMS, evaluate, features, earlyFactor, winChance, positionAfter, positionAtFrame, evalRound, withWeights, FITTED, queueAfter,
     columnHeights, dirtyRows, bumpiness, wellRows, quadWell, tsdSlot, readyAttack
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

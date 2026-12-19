@@ -1,9 +1,11 @@
 /* Prints a readable timeline of one round, its spikes, how it ended, and both players' stats.
-   Usage: node evaluator/print-round.js <file.ttrm | timeline.json> [round] [--all] [--terms]
+   Usage: node evaluator/print-round.js <file.ttrm | timeline.json> [round] [--all] [--terms] [--m3]
      round: 1-based, for .ttrm files (default 1). A .json file is one MatchTimeline (for example a Stack lab game).
      --all: print every placement, not only the ones with a label.
      --terms: add the eval's four terms (health, threat, tempo, pressure) in lines, player 0's side.
-   The eval column is player 0's win chance after the placement (eval.js).
+     --m3: use M3's eval weights instead of the M6 fit (config.js evalFitted, the default).
+   The eval column is player 0's win chance after the placement (eval.js). It isn't shown to be reliable in the
+   first 20 s of a round.
    Reads labels.js, stats.js and eval.js, which see only the MatchTimeline. */
 'use strict';
 const fs = require('fs');
@@ -57,11 +59,12 @@ function clearsText(st) {
   return parts.filter(([, v]) => v).map(([k, v]) => `${k} ${v}`).join(', ') || 'none';
 }
 
-// The whole printout as one string. opts = { all: false, terms: false }.
+// The whole printout as one string. opts = { all: false, terms: false, m3: false } (m3: M3's eval weights).
 function formatRound(tl, cfg = CONFIG, opts = {}) {
   const lab = L.labelRound(tl, cfg);
   const stats = S.roundStats(tl, cfg);
-  const ev = E.evalRound(tl, cfg); // ev.points[0] is the start, ev.points[i + 1] is after placement i
+  const weights = opts.m3 ? 'm3' : 'fitted';
+  const ev = E.evalRound(tl, E.withWeights(cfg, weights)); // ev.points[0] is the start, ev.points[i + 1] is after placement i
   const names = tl.players.map(p => p.name);
   const w = Math.max(6, ...names.map(n => n.length));
   const out = [];
@@ -73,7 +76,7 @@ function formatRound(tl, cfg = CONFIG, opts = {}) {
   }
 
   const termHead = opts.terms ? TERM_COLUMNS.map(([, h]) => ' ' + lpad(h, 6)).join('') : '';
-  out.push('', `eval = ${names[0]}'s win chance after the placement${opts.terms ? `; health, threat, tempo, press = the eval's terms in lines, ${names[0]}'s side` : ''}`);
+  out.push('', `eval = ${names[0]}'s win chance after the placement (${weights === 'm3' || !cfg.evalFitted ? "M3's weights" : 'M6 fitted weights; not shown reliable in the first 20 s'})${opts.terms ? `; health, threat, tempo, press = the eval's terms in lines, ${names[0]}'s side` : ''}`);
   out.push(`${lpad('time', 8)}  ${pad('player', w)} ${lpad('#', 4)}  piece  ${pad('clear', 20)} ${lpad('atk', 4)} ${lpad('sent', 4)} ${lpad('canc', 4)} ${lpad('in', 4)} ${lpad('eval', 5)}${termHead}  notes`);
   let hidden = 0;
   lab.placements.forEach((p, i) => {
@@ -139,13 +142,13 @@ function loadTimeline(file, roundArg) {
 }
 
 function main(argv) {
-  const args = argv.filter(a => a !== '--all' && a !== '--terms');
+  const args = argv.filter(a => !['--all', '--terms', '--m3'].includes(a));
   if (!args[0]) {
-    console.error('usage: node evaluator/print-round.js <file.ttrm | timeline.json> [round] [--all] [--terms]');
+    console.error('usage: node evaluator/print-round.js <file.ttrm | timeline.json> [round] [--all] [--terms] [--m3]');
     process.exit(1);
   }
   const tl = loadTimeline(args[0], args[1]);
-  console.log(formatRound(tl, CONFIG, { all: argv.includes('--all'), terms: argv.includes('--terms') }));
+  console.log(formatRound(tl, CONFIG, { all: argv.includes('--all'), terms: argv.includes('--terms'), m3: argv.includes('--m3') }));
 }
 
 if (require.main === module) main(process.argv.slice(2));

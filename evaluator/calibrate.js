@@ -457,9 +457,19 @@ function guardRun({ side, again = false, dirty = [], log = [] }) {
   return { ok: true, rehearsal: false, repeat: before.length > 0 };
 }
 
+// Where test-eval.js saves a report: dir/m6-test-<side>, or -run2, -run3, ... if a test report already exists, so a
+// test report is never overwritten. The learning rehearsal reuses its name.
+function reportBase(dir, side, rehearsal) {
+  const base = require('path').join(dir, `m6-test-${side}`);
+  if (rehearsal) return base;
+  let name = base;
+  for (let k = 2; fs.existsSync(name + '.json') || fs.existsSync(name + '.md'); k++) name = `${base}-run${k}`;
+  return name;
+}
+
 module.exports = {
   LN3_10, GRID_FRAMES, EARLY_SECONDS, BINS, LAMBDAS, KNEES, EARLY_T, E_GRID, RAW_KEYS,
   momentAt, roundMoments, loadRounds, usable, rowsOf, featureDefs, matrix,
   solve, spreads, newton, fitSigned, fitSetting, predictInto, crossValidate, earlyFactors, sigmoid,
-  roundScores, bootstrap, pairedDiff, calibration, rng, toEvalConfig, betaFromConfig, verdict, guardRun
+  roundScores, bootstrap, pairedDiff, calibration, rng, toEvalConfig, betaFromConfig, verdict, guardRun, reportBase
 };

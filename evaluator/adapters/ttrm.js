@@ -15,8 +15,9 @@
      b2b >= b2bcharge_at ? b2b - b2bcharge_at + b2bcharge_base + 1 : 0 (the engine's own formula).
    - surgeReleased = the engine's own released amount (falling.lock's `surge`): floor(charge * garbage multiplier),
      so after the multiplier starts rising (garbagemargin) it can be more than the previous record's surge.
-   - players[i].end: a loser who topped out or was pushed out by garbage ends at their last placement (its frame and t;
-     t equals TETR.IO's stored finaltime). Anyone else (the winner, a disconnect) ends at the replay's frame count.
+   - players[i].end: a loser who topped out or was pushed out by garbage ends at TETR.IO's stored finaltime (frame =
+     finaltime rounded down to a frame). That's usually their last placement's t, but can be a few frames later
+     (no stored finaltime: the last placement). Anyone else (the winner, a disconnect) ends at the replay's frame count.
      Reasons: winner, topout, garbagesmash -> 'garbage', disconnect; anything else -> null.
    - pendingBefore.readyFrame = confirm frame + garbagespeed. Garbage not confirmed yet uses the frame it
      arrived + garbagespeed: the earliest it could enter.
@@ -281,7 +282,13 @@ function rebuildRound(json, r, opts = {}) {
   const ends = sims.map((s, i) => {
     const reason = REASONS[info.players[i].gameoverreason] || null;
     const last = s.records[s.records.length - 1];
-    if ((reason === 'topout' || reason === 'garbage') && last) return { frame: last.frame, t: last.t, reason };
+    if ((reason === 'topout' || reason === 'garbage') && last) {
+      // TETR.IO's stored end time. It's usually the last piece's lock, but in a few rounds the game ends some frames
+      // later without another lock (seen: 7-76 frames), so the last piece alone would end the round early.
+      const ft = info.players[i].stats && info.players[i].stats.finaltime;
+      if (typeof ft === 'number') return { frame: Math.max(last.frame, Math.floor(ft * 60 / 1000 + 1e-6)), t: Math.max(last.t, ft), reason };
+      return { frame: last.frame, t: last.t, reason };
+    }
     const frames = info.players[i].frames;
     return { frame: frames, t: frames * 1000 / 60, reason };
   });
