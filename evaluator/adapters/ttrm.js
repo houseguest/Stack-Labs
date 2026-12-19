@@ -1,0 +1,304 @@
+/* TETR.IO replay adapter (Node only): Tetra League .ttrm replays -> MatchTimelines.
+   Replays store inputs, not boards, so each round is replayed with Triangle.js's engine
+   (@haelp/teto/engine, pinned in package.json) and checked against the replay's own stats.
+   The record format is described at the top of evaluator/timeline.js.
+
+   How the fields are filled:
+   - Boards are all 40 rows (rows 0..39, top first), so a stack over 20 high loses nothing.
+   - attack, sent, cancelled, b2b and combo come from the engine, never from clearType:
+     attack = the placement's garbage before cancelling (includes surge and the garbage multiplier),
+     sent = what was left after cancelling, cancelled = lines removed from the pending queue
+     (the engine's garbage.cancel events). In the opener phase that can be up to twice attack - sent.
+   - clearType: T-spins use tss/tsd/tst/tsms/tsmd. Spins by other pieces (all-mini+) use the plain
+     line type ('single'..'quad'); spin and allSpin carry the spin.
+   - surge = the charge held after the placement, before the multiplier:
+     b2b >= b2bcharge_at ? b2b - b2bcharge_at + b2bcharge_base + 1 : 0 (the engine's own formula).
+   - pendingBefore.readyFrame = confirm frame + garbagespeed. Garbage not confirmed yet uses the frame it
+     arrived + garbagespeed: the earliest it could enter.
+   - GarbageEvent.readyFrame = send frame + garbagespeed: the earliest; the real arrival depends on the network.
+   - opp is read from the other player's engine at the same frame. Within one frame player 0 ticks first.
+   - Players keep the leaderboard order in every round. timeline.round is 1-based; the `r` arguments are 0-based.
+
+   Received garbage is counted two ways, and both are checked:
+   - the engine counts lines when they arrive (an `interaction` event), so
+     its total = garbageIn + cancelled + still pending at the end;
+   - TETR.IO's stored total counts, for each incoming garbage, only the lines still pending when its
+     `interaction_confirm` is processed (lines cancelled before the confirm don't count).
+
+   Rounds use whatever rules their options say (the replays seen so far use Season 2 rules: B2B charging, all-mini+). */
+'use strict';
+const { Engine } = require('@haelp/teto/engine');
+const T = require('../timeline.js');
+const E = require('../../engine.js');
+
+const ROWS = 40;
+const SPIN = { normal: 'full', mini: 'mini' };
+const RULE_KEYS = ['version', 'kickset', 'spinbonuses', 'combotable', 'b2bchaining', 'b2bcharging', 'b2bcharge_at',
+  'b2bcharge_base', 'allclears', 'allclear_garbage', 'allclear_b2b', 'garbagespecialbonus', 'openerphase', 'garbagecap',
+  'garbagecapincrease', 'garbagecapmax', 'garbagemultiplier', 'garbageincrease', 'garbagemargin', 'garbageblocking',
+  'passthrough', 'garbageholesize', 'messiness_change', 'messiness_inner', 'garbagespeed', 'roundmode', 'bagtype',
+  'nextcount', 'g', 'gincrease', 'gmargin', 'locktime', 'lockresets'];
+
+const sum = (list, f = x => x) => list.reduce((s, x) => s + f(x), 0);
+const letter = m => (/^[ijlostz]$/.test(m) ? m.toUpperCase() : 'G');
+const endEvent = p => p.replay.events.find(e => e.type === 'end');
+
+// Full option set for one player's round. The end event has every option, but its garbagemultiplier is the value
+// reached by the end of the round, so the starting value comes from the initial options (default 1).
+function optionsOf(p) {
+  const end = endEvent(p);
+  if (!end) throw new Error(`${p.username}: round has no end event`);
+  const init = p.replay.options || {};
+  const o = Object.assign({}, end.data.options, init);
+  if (!('garbagemultiplier' in init)) o.garbagemultiplier = 1;
+  return o;
+}
+
+const rulesOf = o => Object.fromEntries(RULE_KEYS.map(k => [k, o[k]]));
+
+// A round's two player entries in leaderboard order (the order inside a round can change between rounds).
+function playersOf(json, r) {
+  const round = json.replay.rounds[r];
+  return json.replay.leaderboard.map(l => {
+    const p = round.find(x => x.id === l.id);
+    if (!p) throw new Error(`round ${r + 1}: no entry for player ${l.username}`);
+    return p;
+  });
+}
+
+// Rounds, players and options, without running the engine.
+function readReplay(json) {
+  if (!json || !json.replay || !Array.isArray(json.replay.rounds) || !Array.isArray(json.replay.leaderboard)) {
+    throw new Error('not a .ttrm replay (no replay.rounds / replay.leaderboard)');
+  }
+  return {
+    id: json.id, ts: json.ts,
+    players: json.replay.leaderboard.map(l => ({ id: l.id, name: l.username })),
+    rounds: json.replay.rounds.map((_, r) => {
+      const ps = playersOf(json, r);
+      const opts = ps.map(optionsOf);
+      const alive = ps.map(p => !!p.alive);
+      return {
+        index: r, round: r + 1,
+        winner: alive[0] !== alive[1] ? (alive[0] ? 0 : 1) : null,
+        rules: rulesOf(opts[0]),
+        players: ps.map((p, i) => ({
+          name: p.username, gameid: opts[i].gameid, frames: p.replay.frames, alive: alive[i],
+          gameoverreason: p.replay.results ? p.replay.results.gameoverreason : null,
+          stats: p.replay.results ? p.replay.results.stats : null, options: opts[i]
+        }))
+      };
+    })
+  };
+}
+
+// Same mapping as Triangle.js's Game.createEngine, with the replay's date (the engine picks garbage rules by date).
+function engineParams(o, opponentGameid, date) {
+  return {
+    multiplayer: { opponents: [opponentGameid], passthrough: o.passthrough },
+    board: { width: o.boardwidth, height: o.boardheight, buffer: 20 },
+    kickTable: o.kickset,
+    options: {
+      comboTable: o.combotable, garbageBlocking: o.garbageblocking, clutch: o.clutch,
+      garbageTargetBonus: o.garbagetargetbonus, spinBonuses: o.spinbonuses, stock: o.stock
+    },
+    queue: { minLength: 31, seed: o.seed, type: o.bagtype },
+    garbage: {
+      cap: { absolute: o.garbageabsolutecap, increase: o.garbagecapincrease, max: o.garbagecapmax, value: o.garbagecap, marginTime: o.garbagecapmargin },
+      multiplier: { value: o.garbagemultiplier, increase: o.garbageincrease, marginTime: o.garbagemargin },
+      boardWidth: o.boardwidth,
+      garbage: { speed: o.garbagespeed, holeSize: o.garbageholesize },
+      messiness: { change: o.messiness_change, nosame: o.messiness_nosame, timeout: o.messiness_timeout, within: o.messiness_inner, center: o.messiness_center ?? false },
+      bombs: o.usebombs, seed: o.seed, rounding: o.roundmode, openerPhase: o.openerphase, specialBonus: o.garbagespecialbonus
+    },
+    pc: o.allclears ? { garbage: o.allclear_garbage, b2b: o.allclear_b2b } : false,
+    b2b: { chaining: o.b2bchaining, charging: o.b2bcharging ? { at: o.b2bcharge_at, base: o.b2bcharge_base } : false },
+    gravity: { value: o.g, increase: o.gincrease, marginTime: o.gmargin },
+    misc: {
+      movement: { infinite: o.infinite_movement, lockResets: o.lockresets, lockTime: o.locktime, may20G: o.gravitymay20g ?? false },
+      allowed: { spin180: o.allow180, hardDrop: o.allow_harddrop, hold: o.display_hold, undo: o.can_undo, retry: o.can_retry },
+      infiniteHold: o.infinite_hold, stride: o.stride, username: o.username, date
+    },
+    handling: o.handling
+  };
+}
+
+// Engine board (row 0 = bottom) -> 40 row strings, top first.
+function rowsOf(state) {
+  const out = [];
+  for (let y = ROWS - 1; y >= 0; y--) out.push(state[y].map(t => (t ? letter(t.mino) : '.')).join(''));
+  return out;
+}
+// Replay board (as in the full and end events: top first, null or a mino name) -> 40 row strings.
+const replayRows = board => board.map(row => row.map(c => (c ? letter(c) : '.')).join(''));
+
+// Engine piece -> rot, x, y (top-left of the SRS box, engine.js coordinates) and cells.
+function placementOf(piece, rotation, absBlocks) {
+  const cells = absBlocks.map(([x, y]) => [x, ROWS - 1 - y]);
+  const order = (a, b) => a[1] - b[1] || a[0] - b[0];
+  const got = cells.slice().sort(order), shape = E.ROT[piece][rotation].slice().sort(order);
+  const x = got[0][0] - shape[0][0], y = got[0][1] - shape[0][1];
+  if (!got.every((c, k) => c[0] === shape[k][0] + x && c[1] === shape[k][1] + y)) {
+    throw new Error(`piece ${piece} rotation ${rotation}: cells ${JSON.stringify(cells)} don't match engine.js ROT`);
+  }
+  return { rot: E.ROT_NAMES[rotation], x, y, cells };
+}
+
+const surgeOf = (b2b, o) => (o.b2bcharging && b2b >= o.b2bcharge_at ? b2b - o.b2bcharge_at + o.b2bcharge_base + 1 : 0);
+const clearTypeFor = (piece, spin, lines) => T.clearTypeOf(piece === 'T' ? spin : null, lines) || T.clearTypeOf(null, lines);
+
+// One player's engine plus everything the records need that the engine doesn't keep.
+function makeSim(p, i, o, opponentGameid, date, round) {
+  const engine = new Engine(engineParams(o, opponentGameid, date));
+  const full = p.replay.events.find(e => e.type === 'full');
+  const s = {
+    engine, opts: o, frames: p.replay.frames, buckets: [], done: false, other: null,
+    records: [], tanks: [], board: full ? replayRows(full.data.game.board) : Array(ROWS).fill('..........'),
+    pending: [], arrived: new Map(), receivedAtConfirm: 0, lockCancel: 0, lockTanks: [], pre: null
+  };
+  s.startBoard = s.board;
+  for (const ev of p.replay.events) (s.buckets[ev.frame] = s.buckets[ev.frame] || []).push(ev);
+  const speed = o.garbagespeed;
+
+  // pendingBefore can't be read at lock time (cancelling and tanking already happened), so keep a copy
+  // that's refreshed whenever the queue changes outside a lock, and after each lock.
+  const copyQueue = () => {
+    s.pending = engine.garbageQueue.queue.filter(g => g.amount > 0).map(g => ({
+      lines: g.amount,
+      readyFrame: (g.confirmed ? g.frame : s.arrived.get(g.cid)) + speed
+    }));
+  };
+  const ev = engine.events;
+  ev.on('garbage.receive', g => { s.arrived.set(g.iid, engine.frame); copyQueue(); });
+  ev.on('garbage.confirm', g => {
+    const q = engine.garbageQueue.queue.find(x => x.cid === g.iid && x.gameid === g.gameid);
+    s.receivedAtConfirm += q ? q.amount : 0;
+    copyQueue();
+  });
+  ev.on('garbage.cancel', c => { s.lockCancel += c.amount; });
+  ev.on('garbage.tank', t => { s.lockTanks.push({ column: t.column, amount: t.amount, size: t.size }); });
+  // Fires after the piece is placed, lines cleared and garbage tanked, while engine.falling is still the placed piece.
+  ev.on('falling.lock.pre', () => {
+    const f = engine.falling, o2 = s.other.engine;
+    s.pre = {
+      piece: letter(f.symbol), rotation: f.rotation, abs: f.absoluteBlocks,
+      hold: engine.held ? letter(engine.held) : null,
+      next: Array.from(engine.queue).slice(0, 5).map(letter),
+      boardAfter: rowsOf(engine.board.state), allClear: engine.board.perfectClear,
+      frame: engine.frame, subframe: engine.subframe,
+      pendingBefore: s.pending.map(g => Object.assign({}, g)),
+      opp: { height: T.stackHeight(rowsOf(o2.board.state)), pending: o2.garbageQueue.size, b2b: o2.stats.b2b, surge: surgeOf(o2.stats.b2b, s.other.opts) }
+    };
+  });
+  ev.on('falling.lock', res => {
+    const pre = s.pre;
+    const pos = placementOf(pre.piece, pre.rotation, pre.abs);
+    const spin = SPIN[res.spin] || null;
+    s.records.push({
+      round, player: i, n: s.records.length + 1,
+      t: (pre.frame + pre.subframe) * 1000 / 60, frame: pre.frame,
+      piece: pre.piece, rot: pos.rot, x: pos.x, y: pos.y, cells: pos.cells,
+      hold: pre.hold, next: pre.next,
+      spin, allSpin: !!spin && pre.piece !== 'T', lines: res.lines,
+      clearType: clearTypeFor(pre.piece, spin, res.lines), allClear: pre.allClear && res.lines > 0,
+      attack: sum(res.rawGarbage), sent: sum(res.garbage), cancelled: s.lockCancel,
+      garbageIn: sum(s.lockTanks, g => g.amount),
+      b2b: res.stats.b2b, combo: res.stats.combo, surge: surgeOf(res.stats.b2b, o),
+      boardBefore: s.board, boardAfter: pre.boardAfter,
+      pendingBefore: pre.pendingBefore, opp: pre.opp
+    });
+    s.board = pre.boardAfter;
+    s.tanks.push(s.lockTanks);
+    s.lockTanks = [];
+    s.lockCancel = 0;
+    copyQueue();
+  });
+  return s;
+}
+
+const storedTotals = st => ({
+  pieces: st.piecesplaced, lines: st.lines, attack: st.garbage.attack, sent: st.garbage.sent,
+  cleared: st.garbage.cleared, received: st.garbage.received
+});
+
+// Replays round r (0-based) and returns the timeline plus everything needed to check it against the replay.
+function rebuildRound(json, r) {
+  const info = readReplay(json).rounds[r];
+  if (!info) throw new Error(`no round ${r + 1}`);
+  const ps = playersOf(json, r);
+  const date = new Date(json.ts);
+  const round = r + 1;
+  const sims = ps.map((p, i) => makeSim(p, i, info.players[i].options, info.players[1 - i].gameid, date, round));
+  sims[0].other = sims[1];
+  sims[1].other = sims[0];
+
+  // Lockstep, one tick per frame, through the last frame + 1 (as Triangle.js's own replay test does).
+  const last = Math.max(...sims.map(s => s.frames)) + 1;
+  for (let f = 0; f <= last; f++) {
+    for (const s of sims) {
+      if (s.done || f > s.frames + 1) continue;
+      s.engine.tick(s.buckets[f] || []);
+      if (s.engine.toppedOut) s.done = true;
+    }
+  }
+
+  const placements = T.mergeByTime(sims[0].records, sims[1].records);
+  const garbage = placements.filter(p => p.sent > 0).map(p => ({
+    t: p.t, frame: p.frame, from: p.player, to: 1 - p.player, lines: p.sent,
+    readyFrame: p.frame + info.players[1 - p.player].options.garbagespeed
+  }));
+  const timeline = {
+    version: T.VERSION, source: 'tetrio', round, rules: info.rules,
+    players: sims.map((s, i) => ({ name: info.players[i].name, startBoard: s.startBoard })),
+    winner: info.winner, placements, garbage
+  };
+
+  const rebuilt = sims.map(s => {
+    const st = s.engine.stats, g = st.garbage;
+    return {
+      pieces: st.pieces, lines: st.lines, attack: g.attack, sent: g.sent, cleared: g.cleared, received: g.receive,
+      receivedIdentity: sum(s.records, x => x.garbageIn) + sum(s.records, x => x.cancelled) + s.engine.garbageQueue.size,
+      receivedAtConfirm: s.receivedAtConfirm,
+      recordAttack: sum(s.records, x => x.attack), recordSent: sum(s.records, x => x.sent), records: s.records.length
+    };
+  });
+  const finalBoard = sims.map((s, i) => {
+    const end = endEvent(ps[i]).data.game;
+    const stored = end ? replayRows(end.board) : null;
+    const mine = rowsOf(s.engine.board.state);
+    return { rebuilt: mine, stored, match: !!stored && mine.every((row, k) => row === stored[k]) };
+  });
+
+  return {
+    timeline, rebuilt, finalBoard,
+    stored: ps.map(p => storedTotals(p.replay.results.stats)),
+    tanks: sims.map(s => s.tanks),
+    pendingEnd: sims.map(s => s.engine.garbageQueue.size)
+  };
+}
+
+// Every hard check for one rebuilt round. Returns a list of problems (empty if it all matches).
+function checkRound(res) {
+  const bad = [];
+  res.rebuilt.forEach((m, i) => {
+    const st = res.stored[i];
+    for (const k of ['pieces', 'lines', 'attack', 'sent', 'cleared']) {
+      if (m[k] !== st[k]) bad.push(`player ${i}: ${k} rebuilt ${m[k]}, stored ${st[k]}`);
+    }
+    if (!res.finalBoard[i].match) bad.push(`player ${i}: final board differs from the replay's`);
+    if (m.receivedIdentity !== m.received) bad.push(`player ${i}: garbageIn + cancelled + pending = ${m.receivedIdentity}, engine received ${m.received}`);
+    if (m.receivedAtConfirm !== st.received) bad.push(`player ${i}: received counted at confirm ${m.receivedAtConfirm}, stored ${st.received}`);
+    if (m.records !== m.pieces) bad.push(`player ${i}: ${m.records} records for ${m.pieces} pieces`);
+    if (m.recordAttack !== m.attack) bad.push(`player ${i}: records' attack adds up to ${m.recordAttack}, engine ${m.attack}`);
+    if (m.recordSent !== m.sent) bad.push(`player ${i}: records' sent adds up to ${m.recordSent}, engine ${m.sent}`);
+  });
+  for (const p of T.validateTimeline(res.timeline)) bad.push(`timeline: ${p}`);
+  return bad;
+}
+
+// Every round as a MatchTimeline.
+function fromTtrm(json) {
+  return json.replay.rounds.map((_, r) => rebuildRound(json, r).timeline);
+}
+
+module.exports = { readReplay, rebuildRound, checkRound, fromTtrm, optionsOf, ROWS };
