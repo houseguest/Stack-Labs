@@ -1,13 +1,16 @@
 /* Prints a readable timeline of one round, its spikes, how it ended, and both players' stats.
-   Usage: node evaluator/print-round.js <file.ttrm | timeline.json> [round] [--all]
+   Usage: node evaluator/print-round.js <file.ttrm | timeline.json> [round] [--all] [--terms]
      round: 1-based, for .ttrm files (default 1). A .json file is one MatchTimeline (for example a Stack lab game).
      --all: print every placement, not only the ones with a label.
-   Reads labels.js and stats.js, which see only the MatchTimeline. */
+     --terms: add the eval's four terms (health, threat, tempo, pressure) in lines, player 0's side.
+   The eval column is player 0's win chance after the placement (eval.js).
+   Reads labels.js, stats.js and eval.js, which see only the MatchTimeline. */
 'use strict';
 const fs = require('fs');
 const T = require('./timeline.js');
 const L = require('./labels.js');
 const S = require('./stats.js');
+const E = require('./eval.js');
 const CONFIG = require('./config.js');
 
 const pad = (s, n) => String(s).padEnd(n);
@@ -16,6 +19,9 @@ const lpad = (s, n) => String(s).padStart(n);
 const num = (x, d = 2) => (x === null || x === undefined ? '–' : (Math.abs(x) < 0.5 / 10 ** d ? 0 : x).toFixed(d));
 const zeroDash = x => (x ? String(x) : '-');
 const secs = t => (t / 1000).toFixed(2);
+const pct = p => `${(100 * p).toFixed(0)}%`;
+const signed = x => (Math.abs(x) < 0.05 ? '0.0' : (x > 0 ? '+' : '') + x.toFixed(1));
+const TERM_COLUMNS = [['health', 'health'], ['threat', 'threat'], ['tempo', 'tempo'], ['pressure', 'press']];
 
 function note(tag) {
   switch (tag.kind) {
@@ -51,10 +57,11 @@ function clearsText(st) {
   return parts.filter(([, v]) => v).map(([k, v]) => `${k} ${v}`).join(', ') || 'none';
 }
 
-// The whole printout as one string. opts = { all: false }.
+// The whole printout as one string. opts = { all: false, terms: false }.
 function formatRound(tl, cfg = CONFIG, opts = {}) {
   const lab = L.labelRound(tl, cfg);
   const stats = S.roundStats(tl, cfg);
+  const ev = E.evalRound(tl, cfg); // ev.points[0] is the start, ev.points[i + 1] is after placement i
   const names = tl.players.map(p => p.name);
   const w = Math.max(6, ...names.map(n => n.length));
   const out = [];
@@ -65,15 +72,20 @@ function formatRound(tl, cfg = CONFIG, opts = {}) {
     out.push(`  ${pad(names[e.player], w)}  ${endText(tl, e)}, ${when}${e.surgeHeld ? `, holding ${e.surgeHeld} surge` : ''}`);
   }
 
-  out.push('', `${lpad('time', 8)}  ${pad('player', w)} ${lpad('#', 4)}  piece  ${pad('clear', 20)} ${lpad('atk', 4)} ${lpad('sent', 4)} ${lpad('canc', 4)} ${lpad('in', 4)}  notes`);
+  const termHead = opts.terms ? TERM_COLUMNS.map(([, h]) => ' ' + lpad(h, 6)).join('') : '';
+  out.push('', `eval = ${names[0]}'s win chance after the placement${opts.terms ? `; health, threat, tempo, press = the eval's terms in lines, ${names[0]}'s side` : ''}`);
+  out.push(`${lpad('time', 8)}  ${pad('player', w)} ${lpad('#', 4)}  piece  ${pad('clear', 20)} ${lpad('atk', 4)} ${lpad('sent', 4)} ${lpad('canc', 4)} ${lpad('in', 4)} ${lpad('eval', 5)}${termHead}  notes`);
   let hidden = 0;
   lab.placements.forEach((p, i) => {
     if (!opts.all && !p.tags.length) { hidden++; return; }
     const r = tl.placements[i];
     const clear = p.tags.find(t => t.kind === 'clear');
     const notes = p.tags.map(note).filter(Boolean).join(', ');
+    const pt = ev.points[i + 1];
+    const terms = opts.terms ? TERM_COLUMNS.map(([k]) => ' ' + lpad(signed(pt.terms[k].total), 6)).join('') : '';
     out.push(`${lpad(secs(r.t), 6)} s  ${pad(names[r.player], w)} ${lpad(r.n, 4)}  ${pad(r.piece, 5)}  ${pad(clear ? clear.name : '', 20)} ` +
-      `${lpad(zeroDash(r.attack), 4)} ${lpad(zeroDash(r.sent), 4)} ${lpad(zeroDash(r.cancelled), 4)} ${lpad(zeroDash(r.garbageIn), 4)}  ${notes}`.trimEnd());
+      `${lpad(zeroDash(r.attack), 4)} ${lpad(zeroDash(r.sent), 4)} ${lpad(zeroDash(r.cancelled), 4)} ${lpad(zeroDash(r.garbageIn), 4)} ` +
+      `${lpad(pct(pt.p[0]), 5)}${terms}  ${notes}`.trimEnd());
   });
   if (hidden) out.push(`(${hidden} placements with no label hidden; --all shows them)`);
 
@@ -101,19 +113,15 @@ function formatRound(tl, cfg = CONFIG, opts = {}) {
   return out.join('\n');
 }
 
-function main(argv) {
-  const args = argv.filter(a => a !== '--all');
-  const file = args[0];
-  if (!file) {
-    console.error('usage: node evaluator/print-round.js <file.ttrm | timeline.json> [round] [--all]');
-    process.exit(1);
-  }
+// One round's MatchTimeline from a .ttrm (round is 1-based, default 1) or a timeline .json file.
+// Prints the problem and exits if the round is out of range or the timeline isn't valid. Also used by eval-round.js.
+function loadTimeline(file, roundArg) {
   const json = JSON.parse(fs.readFileSync(file, 'utf8'));
   let tl;
   if (json.replay) {
     const TT = require('./adapters/ttrm.js'); // Node only; loads the replay engine
     const rounds = json.replay.rounds.length;
-    const round = args[1] ? Number(args[1]) : 1;
+    const round = roundArg ? Number(roundArg) : 1;
     if (!Number.isInteger(round) || round < 1 || round > rounds) {
       console.error(`round must be 1..${rounds}`);
       process.exit(1);
@@ -127,8 +135,18 @@ function main(argv) {
     console.error('not a valid MatchTimeline:\n  ' + problems.slice(0, 10).join('\n  '));
     process.exit(1);
   }
-  console.log(formatRound(tl, CONFIG, { all: argv.includes('--all') }));
+  return tl;
+}
+
+function main(argv) {
+  const args = argv.filter(a => a !== '--all' && a !== '--terms');
+  if (!args[0]) {
+    console.error('usage: node evaluator/print-round.js <file.ttrm | timeline.json> [round] [--all] [--terms]');
+    process.exit(1);
+  }
+  const tl = loadTimeline(args[0], args[1]);
+  console.log(formatRound(tl, CONFIG, { all: argv.includes('--all'), terms: argv.includes('--terms') }));
 }
 
 if (require.main === module) main(process.argv.slice(2));
-module.exports = { formatRound };
+module.exports = { formatRound, loadTimeline };
