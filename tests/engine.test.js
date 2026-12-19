@@ -113,6 +113,18 @@ test('attack cancels incoming garbage first', () => {
   assert.strictEqual(g.incomingTotal(), 0);
 });
 
+test('events record the incoming queue before the attack cancels it', () => {
+  const g = new E.Game({ seed: 1, board: boardFrom(['...X......', 'XXX...XXXX', 'XXXX.XXXXX']) });
+  g.time = 40; g.receive(1);
+  g.time = 90; g.receive(2);
+  g.cur = { p: 'T', r: 1, x: 3, y: 37, bag: 0, pos: 0 };
+  g.rotate(1);
+  const ev = g.hardDrop();
+  assert.deepStrictEqual(ev.pendingBefore, [{ lines: 1, t: 40 }, { lines: 2, t: 90 }]);
+  assert.strictEqual(ev.cancelled, 3);
+  assert.deepStrictEqual(g.hardDrop().pendingBefore, []); // the TSD cancelled everything
+});
+
 test('waiting garbage enters on a placement that clears nothing', () => {
   const g = new E.Game({ seed: 1 });
   g.receive(2);

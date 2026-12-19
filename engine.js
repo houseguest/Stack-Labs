@@ -339,6 +339,8 @@
         this.combo = -1;
       }
 
+      // The incoming queue as it was before this attack cancels any of it (the loop below edits it in place).
+      const pendingBefore = this.incoming.map(g => ({ lines: g.lines, t: Math.round(g.t) }));
       let sent = attack, cancelled = 0;
       while (sent > 0 && this.incoming.length) {
         const g = this.incoming[0], k = Math.min(g.lines, sent);
@@ -355,7 +357,7 @@
 
       const ev = {
         n: s.pieces, t: Math.round(this.time), piece: p, rot: ROT_NAMES[c.r], x: c.x, y: c.y, cells,
-        spin, kind, kick, lines, attack, sent, cancelled, garbageIn,
+        spin, kind, kick, lines, attack, sent, cancelled, garbageIn, pendingBefore,
         b2b: this.b2b, combo: this.combo, pc, bag: c.bag, bagPos: c.pos + 1,
         hold: this.hold ? this.hold.p : null,
         next: this.queue.slice(0, 5).map(q => q.p),
