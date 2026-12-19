@@ -13,6 +13,11 @@
      line type ('single'..'quad'); spin and allSpin carry the spin.
    - surge = the charge held after the placement, before the multiplier:
      b2b >= b2bcharge_at ? b2b - b2bcharge_at + b2bcharge_base + 1 : 0 (the engine's own formula).
+   - surgeReleased = the engine's own released amount (falling.lock's `surge`): floor(charge * garbage multiplier),
+     so after the multiplier starts rising (garbagemargin) it can be more than the previous record's surge.
+   - players[i].end: a loser who topped out or was pushed out by garbage ends at their last placement (its frame and t;
+     t equals TETR.IO's stored finaltime). Anyone else (the winner, a disconnect) ends at the replay's frame count.
+     Reasons: winner, topout, garbagesmash -> 'garbage', disconnect; anything else -> null.
    - pendingBefore.readyFrame = confirm frame + garbagespeed. Garbage not confirmed yet uses the frame it
      arrived + garbagespeed: the earliest it could enter.
    - GarbageEvent.readyFrame = send frame + garbagespeed: the earliest; the real arrival depends on the network.
@@ -38,6 +43,9 @@ const RULE_KEYS = ['version', 'kickset', 'spinbonuses', 'combotable', 'b2bchaini
   'garbagecapincrease', 'garbagecapmax', 'garbagemultiplier', 'garbageincrease', 'garbagemargin', 'garbageblocking',
   'passthrough', 'garbageholesize', 'messiness_change', 'messiness_inner', 'garbagespeed', 'roundmode', 'bagtype',
   'nextcount', 'g', 'gincrease', 'gmargin', 'locktime', 'lockresets'];
+
+const S = require('../stats.js');
+const REASONS = { winner: 'winner', topout: 'topout', garbagesmash: 'garbage', disconnect: 'disconnect' };
 
 const sum = (list, f = x => x) => list.reduce((s, x) => s + f(x), 0);
 const letter = m => (/^[ijlostz]$/.test(m) ? m.toUpperCase() : 'G');
@@ -203,7 +211,7 @@ function makeSim(p, i, o, opponentGameid, date, round) {
       clearType: clearTypeFor(pre.piece, spin, res.lines), allClear: pre.allClear && res.lines > 0,
       attack: sum(res.rawGarbage), sent: sum(res.garbage), cancelled: s.lockCancel,
       garbageIn: sum(s.lockTanks, g => g.amount),
-      b2b: res.stats.b2b, combo: res.stats.combo, surge: surgeOf(res.stats.b2b, o),
+      b2b: res.stats.b2b, combo: res.stats.combo, surge: surgeOf(res.stats.b2b, o), surgeReleased: res.surge,
       boardBefore: s.board, boardAfter: pre.boardAfter,
       pendingBefore: pre.pendingBefore, opp: pre.opp
     });
@@ -247,9 +255,16 @@ function rebuildRound(json, r) {
     t: p.t, frame: p.frame, from: p.player, to: 1 - p.player, lines: p.sent,
     readyFrame: p.frame + info.players[1 - p.player].options.garbagespeed
   }));
+  const ends = sims.map((s, i) => {
+    const reason = REASONS[info.players[i].gameoverreason] || null;
+    const last = s.records[s.records.length - 1];
+    if ((reason === 'topout' || reason === 'garbage') && last) return { frame: last.frame, t: last.t, reason };
+    const frames = info.players[i].frames;
+    return { frame: frames, t: frames * 1000 / 60, reason };
+  });
   const timeline = {
     version: T.VERSION, source: 'tetrio', round, rules: info.rules,
-    players: sims.map((s, i) => ({ name: info.players[i].name, startBoard: s.startBoard })),
+    players: sims.map((s, i) => ({ name: info.players[i].name, startBoard: s.startBoard, end: ends[i] })),
     winner: info.winner, placements, garbage
   };
 
@@ -272,6 +287,8 @@ function rebuildRound(json, r) {
   return {
     timeline, rebuilt, finalBoard,
     stored: ps.map(p => storedTotals(p.replay.results.stats)),
+    storedStats: ps.map(p => p.replay.results.stats),
+    storedAggregate: ps.map(p => p.replay.results.aggregatestats),
     tanks: sims.map(s => s.tanks),
     pendingEnd: sims.map(s => s.engine.garbageQueue.size)
   };
@@ -296,9 +313,63 @@ function checkRound(res) {
   return bad;
 }
 
+// TETR.IO's stored stats for one player, rebuilt from the timeline's stats (stats.js) with TETR.IO's names.
+// TETR.IO files clears by spin type and lines whatever the piece: an L-spin mini single is a "minitspinsingle",
+// and stats.tspins counts every spin by any piece, with or without lines. topbtb/topcombo/btb/combo count clears
+// (record value + 1).
+function asStored(st) {
+  const { none, full, mini } = st.bySpin;
+  return {
+    piecesplaced: st.pieces, tspins: full.concat(mini).reduce((s, x) => s + x, 0),
+    topbtb: st.topB2b + 1, topcombo: st.topCombo + 1, btb: st.endB2b + 1, combo: st.endCombo + 1,
+    'clears.singles': none[1], 'clears.doubles': none[2], 'clears.triples': none[3], 'clears.quads': none[4], 'clears.pentas': 0,
+    'clears.realtspins': full[0], 'clears.minitspins': mini[0],
+    'clears.tspinsingles': full[1], 'clears.tspindoubles': full[2], 'clears.tspintriples': full[3], 'clears.tspinquads': full[4], 'clears.tspinpentas': 0,
+    'clears.minitspinsingles': mini[1], 'clears.minitspindoubles': mini[2], 'clears.minitspintriples': mini[3], 'clears.minitspinquads': mini[4],
+    'clears.allclear': st.allClears,
+    'garbage.attack': st.attack, 'garbage.cleared': st.garbageCleared, 'garbage.maxspike': st.maxSpike
+  };
+}
+const storedValue = (stats, key) => key.split('.').reduce((o, k) => o[k], stats);
+
+// Compares the timeline's labels and stats (stats.js) with the replay's stored stats. Returns a list of problems.
+// Exact: every key in asStored, and end frame = stored finaltime rounded down to a frame.
+// APM/PPS/VS against aggregatestats: relative 1e-9, because no order of float operations reproduces TETR.IO's
+// last digit for every player (their integer inputs are all checked exactly above).
+// Surge (nothing is stored for it): surgeReleased > 0 exactly where a charged B2B broke, and while the garbage
+// multiplier is still at its starting 1 it equals the charge held before.
+function compareStats(res) {
+  const bad = [];
+  const tl = res.timeline;
+  const rules = tl.rules;
+  S.roundStats(tl).forEach((st, i) => {
+    const stored = res.storedStats[i], agg = res.storedAggregate[i];
+    const mine = asStored(st);
+    for (const k of Object.keys(mine)) {
+      const want = storedValue(stored, k);
+      if (mine[k] !== want) bad.push(`player ${i}: ${k} from the timeline ${mine[k]}, stored ${want}`);
+    }
+    const finalFrame = Math.floor(stored.finaltime * 60 / 1000 + 1e-6);
+    if (st.end.frame !== finalFrame) bad.push(`player ${i}: end frame ${st.end.frame}, stored finaltime is frame ${finalFrame}`);
+    for (const [k, key] of [['apm', 'apm'], ['pps', 'pps'], ['vs', 'vsscore']]) {
+      const a = st[k], b = agg[key];
+      if (!(Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b)))) bad.push(`player ${i}: ${k} from the timeline ${a}, stored ${b}`);
+    }
+    const recs = tl.placements.filter(r => r.player === i);
+    recs.forEach((r, k) => {
+      const before = k ? recs[k - 1].surge : 0;
+      const shouldRelease = before > 0 && r.b2b === -1;
+      if ((r.surgeReleased > 0) !== shouldRelease) bad.push(`player ${i} piece ${r.n}: surgeReleased ${r.surgeReleased} but charge before ${before}, b2b after ${r.b2b}`);
+      const multiplierStillOne = rules.garbagemultiplier === 1 && (!rules.garbageincrease || r.frame < rules.garbagemargin);
+      if (shouldRelease && multiplierStillOne && r.surgeReleased !== before) bad.push(`player ${i} piece ${r.n}: released ${r.surgeReleased}, charge before ${before}`);
+    });
+  });
+  return bad;
+}
+
 // Every round as a MatchTimeline.
 function fromTtrm(json) {
   return json.replay.rounds.map((_, r) => rebuildRound(json, r).timeline);
 }
 
-module.exports = { readReplay, rebuildRound, checkRound, fromTtrm, optionsOf, ROWS };
+module.exports = { readReplay, rebuildRound, checkRound, compareStats, fromTtrm, optionsOf, ROWS };

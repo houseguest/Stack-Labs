@@ -3,6 +3,8 @@ const E = require('../engine.js');
 const B = require('../bot.js');
 const T = require('../evaluator/timeline.js');
 const SL = require('../evaluator/adapters/stacklab.js');
+const fs = require('fs');
+const path = require('path');
 
 let passed = 0;
 function test(name, fn) { fn(); passed++; console.log('ok  ' + name); }
@@ -53,7 +55,7 @@ const [A1, B1, B2, B3, A2] = mm.tl.placements;
 test('mini-match: placements are merged in time order, with frames at 60 fps', () => {
   assert.deepStrictEqual(mm.tl.placements.map(r => [r.player, r.n, r.t, r.frame]),
     [[0, 1, 100, 6], [1, 1, 300, 18], [1, 2, 700, 42], [1, 3, 800, 48], [0, 2, 1000, 60]]);
-  assert.strictEqual(mm.tl.version, 1);
+  assert.strictEqual(mm.tl.version, 2);
   assert.strictEqual(mm.tl.source, 'stacklab');
   assert.ok(mm.tl.placements.every(r => r.round === 3));
   assert.deepStrictEqual(mm.tl.players.map(p => p.name), ['A', 'B']);
@@ -63,7 +65,7 @@ test('mini-match: placements are merged in time order, with frames at 60 fps', (
 test('mini-match: piece, clear, attack and B2B fields come from the engine', () => {
   assert.deepStrictEqual([A1.piece, A1.rot, A1.x, A1.y], ['T', '2', 3, 37]);
   assert.deepStrictEqual([A1.spin, A1.allSpin, A1.lines, A1.clearType, A1.allClear], ['full', false, 2, 'tsd', false]);
-  assert.deepStrictEqual([A1.attack, A1.sent, A1.cancelled, A1.garbageIn, A1.b2b, A1.combo, A1.surge], [4, 4, 0, 0, 0, 0, null]);
+  assert.deepStrictEqual([A1.attack, A1.sent, A1.cancelled, A1.garbageIn, A1.b2b, A1.combo, A1.surge, A1.surgeReleased], [4, 4, 0, 0, 0, 0, null, null]);
   assert.deepStrictEqual([B1.clearType, B1.attack, B1.b2b, B1.combo], [null, 0, -1, -1]);
   assert.deepStrictEqual([B3.piece, B3.rot, B3.x, B3.y], ['I', 'R', 7, 32]);
   assert.deepStrictEqual([B3.spin, B3.lines, B3.clearType, B3.attack, B3.sent, B3.b2b, B3.combo], [null, 4, 'quad', 4, 4, 0, 0]);
@@ -194,6 +196,37 @@ test('fromGames takes the winner from which game is dead', () => {
   assert.strictEqual(SL.fromGames(a, b).winner, null); // both dead: a draw
 });
 
+test('fromGames fills end from the game clock; every Stack lab death is a topout', () => {
+  const a = new E.Game({ seed: 1 }), b = new E.Game({ seed: 2 });
+  a.tick(1000); b.tick(1000);
+  b.dead = true;
+  const tl = SL.fromGames(a, b);
+  assert.deepStrictEqual(tl.players.map(p => p.end), [
+    { frame: 60, t: 1000, reason: 'winner' },
+    { frame: 60, t: 1000, reason: 'topout' } // engine.js doesn't say why, so garbage push-outs are 'topout' too
+  ]);
+  assert.deepStrictEqual(T.validateTimeline(tl), []);
+  assert.deepStrictEqual(mm.tl.players.map(p => p.end), [null, null]); // fromStackLab without a clock
+  assert.deepStrictEqual(T.endOf(mm.tl, 0), { frame: 60, t: 1000, reason: null, fromLastPiece: true });
+  assert.deepStrictEqual(T.endOf(tl, 1), { frame: 60, t: 1000, reason: 'topout', fromLastPiece: false });
+});
+
+test('a version 1 timeline (the self top-out fixture) still loads, with end read as null', () => {
+  const v1 = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'stacklab-self-topout.json'), 'utf8'));
+  assert.strictEqual(v1.version, 1);
+  assert.ok(v1.players.every(p => !('end' in p)) && v1.placements.every(r => !('surgeReleased' in r)));
+  assert.deepStrictEqual(T.validateTimeline(v1), []);
+  // Time falls back to each player's last placement; only the winner's reason is known.
+  assert.deepStrictEqual(T.endOf(v1, 0), { frame: 2301, t: 38362, reason: null, fromLastPiece: true });
+  assert.deepStrictEqual(T.endOf(v1, 1), { frame: 2300, t: 38334, reason: 'winner', fromLastPiece: true });
+  // A version 2 timeline must have end and surgeReleased.
+  const v2 = JSON.parse(JSON.stringify(v1));
+  v2.version = 2;
+  const problems = T.validateTimeline(v2);
+  assert.ok(problems.includes('player 0: missing end'), problems.join('\n'));
+  assert.ok(problems.some(p => p.endsWith('missing surgeReleased')), problems.join('\n'));
+});
+
 test('the adapter refuses event logs from before pendingBefore existed', () => {
   const g = new E.Game({ seed: 1 });
   g.hardDrop();
@@ -209,6 +242,10 @@ test('the validator reports broken records and timelines', () => {
   assert.ok(T.validateRecord(narrow).some(p => p.startsWith('boardAfter')));
   const ac = copy(A1); ac.clearType = 'allClear';
   assert.ok(T.validateRecord(ac).some(p => p.startsWith('clearType')));
+  const badSurge = copy(A1); badSurge.surgeReleased = -1;
+  assert.ok(T.validateRecord(badSurge).some(p => p.startsWith('surgeReleased')));
+  const badEnd = copy(mm.tl); badEnd.players[0].end = { frame: 10, t: 100, reason: 'garbagesmash' };
+  assert.ok(T.validateTimeline(badEnd).some(p => p.startsWith('player 0: end')));
   const swapped = copy(mm.tl);
   [swapped.placements[1], swapped.placements[2]] = [swapped.placements[2], swapped.placements[1]];
   const problems = T.validateTimeline(swapped);

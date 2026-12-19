@@ -1,0 +1,134 @@
+/* Prints a readable timeline of one round, its spikes, how it ended, and both players' stats.
+   Usage: node evaluator/print-round.js <file.ttrm | timeline.json> [round] [--all]
+     round: 1-based, for .ttrm files (default 1). A .json file is one MatchTimeline (for example a Stack lab game).
+     --all: print every placement, not only the ones with a label.
+   Reads labels.js and stats.js, which see only the MatchTimeline. */
+'use strict';
+const fs = require('fs');
+const T = require('./timeline.js');
+const L = require('./labels.js');
+const S = require('./stats.js');
+const CONFIG = require('./config.js');
+
+const pad = (s, n) => String(s).padEnd(n);
+const lpad = (s, n) => String(s).padStart(n);
+// Rounds -0.000 (float noise, for example in DS/S = VS/100 - APM/60) to 0.000.
+const num = (x, d = 2) => (x === null || x === undefined ? '–' : (Math.abs(x) < 0.5 / 10 ** d ? 0 : x).toFixed(d));
+const zeroDash = x => (x ? String(x) : '-');
+const secs = t => (t / 1000).toFixed(2);
+
+function note(tag) {
+  switch (tag.kind) {
+    case 'allClear': return 'ALL CLEAR';
+    case 'b2b':
+      if (tag.what === 'start') return tag.level ? `B2B on, ×${tag.level}` : 'B2B on';
+      if (tag.what === 'continue') return `B2B ×${tag.level}`;
+      if (tag.what === 'break') return tag.from ? `B2B broken (was ×${tag.from})` : 'B2B lost';
+      return `B2B ×${tag.level} (was ×${tag.from})`;
+    case 'surge': return tag.what === 'release' ? `SURGE released ${tag.amount}` : tag.from ? `surge ${tag.level}` : `surge charging: ${tag.level}`;
+    case 'combo': return `combo ${tag.level}`;
+    case 'spike': return `SPIKE ${tag.lines} lines${tag.kill ? ', KILL' : ''}`;
+    default: return null; // clear, cancel and garbageIn have their own columns
+  }
+}
+
+function endText(tl, e) {
+  switch (e.reason) {
+    case 'winner': return 'won';
+    case 'topout': return 'topped out';
+    case 'garbage': return 'pushed out by garbage';
+    case 'disconnect': return 'disconnected';
+    default: return tl.winner === 1 - e.player ? 'lost, cause not recorded' : 'no result recorded';
+  }
+}
+
+function clearsText(st) {
+  const { none, full, mini } = st.bySpin;
+  const parts = [['singles', none[1]], ['doubles', none[2]], ['triples', none[3]], ['quads', none[4]],
+    ['full spin 1/2/3', full[1] + full[2] + full[3] ? `${full[1]}/${full[2]}/${full[3]}` : 0],
+    ['mini spin 1/2', mini[1] + mini[2] ? `${mini[1]}/${mini[2]}` : 0],
+    ['spins, no lines', full[0] + mini[0]], ['non-T spins', st.allSpins], ['All Clears', st.allClears]];
+  return parts.filter(([, v]) => v).map(([k, v]) => `${k} ${v}`).join(', ') || 'none';
+}
+
+// The whole printout as one string. opts = { all: false }.
+function formatRound(tl, cfg = CONFIG, opts = {}) {
+  const lab = L.labelRound(tl, cfg);
+  const stats = S.roundStats(tl, cfg);
+  const names = tl.players.map(p => p.name);
+  const w = Math.max(6, ...names.map(n => n.length));
+  const out = [];
+
+  out.push(`Round ${tl.round} (${tl.source}): ${names[0]} vs ${names[1]}`);
+  for (const e of lab.ends) {
+    const when = e.fromLastPiece ? `last piece at ${secs(e.t)} s (no end recorded)` : `at ${secs(e.t)} s (frame ${e.frame})`;
+    out.push(`  ${pad(names[e.player], w)}  ${endText(tl, e)}, ${when}${e.surgeHeld ? `, holding ${e.surgeHeld} surge` : ''}`);
+  }
+
+  out.push('', `${lpad('time', 8)}  ${pad('player', w)} ${lpad('#', 4)}  piece  ${pad('clear', 20)} ${lpad('atk', 4)} ${lpad('sent', 4)} ${lpad('canc', 4)} ${lpad('in', 4)}  notes`);
+  let hidden = 0;
+  lab.placements.forEach((p, i) => {
+    if (!opts.all && !p.tags.length) { hidden++; return; }
+    const r = tl.placements[i];
+    const clear = p.tags.find(t => t.kind === 'clear');
+    const notes = p.tags.map(note).filter(Boolean).join(', ');
+    out.push(`${lpad(secs(r.t), 6)} s  ${pad(names[r.player], w)} ${lpad(r.n, 4)}  ${pad(r.piece, 5)}  ${pad(clear ? clear.name : '', 20)} ` +
+      `${lpad(zeroDash(r.attack), 4)} ${lpad(zeroDash(r.sent), 4)} ${lpad(zeroDash(r.cancelled), 4)} ${lpad(zeroDash(r.garbageIn), 4)}  ${notes}`.trimEnd());
+  });
+  if (hidden) out.push(`(${hidden} placements with no label hidden; --all shows them)`);
+
+  out.push('', `Spikes (${cfg.spike.minLines}+ lines sent, each send under ${cfg.spike.gapFrames} frames after the last):`);
+  if (!lab.spikes.length) out.push('  none');
+  for (const s of lab.spikes) {
+    const first = tl.placements[s.first], last = tl.placements[s.last];
+    out.push(`  ${secs(s.startT)}–${secs(s.endT)} s  ${pad(names[s.player], w)}  #${first.n}–#${last.n}  ${s.lines} lines in ${s.sends} sends (attack ${s.attack})${s.kill ? '  KILL' : ''}`);
+  }
+
+  const rows = [
+    ['pieces', st => st.pieces], ['time (s)', st => num(st.seconds) + (st.end.fromLastPiece ? ' ≈' : '')],
+    ['attack', st => st.attack], ['sent', st => st.sent], ['garbage cleared', st => st.garbageCleared],
+    ['APM', st => num(st.apm)], ['PPS', st => num(st.pps)], ['VS', st => num(st.vs)], ['APP', st => num(st.app, 3)],
+    ['DS/S', st => num(st.dss, 3)], ['DS/P', st => num(st.dsp, 3)], ['GbE', st => num(st.gbe, 3)], ['cheese index', st => num(st.cheese, 1)],
+    ['top B2B', st => (st.topB2b >= 0 ? `×${st.topB2b}` : '–')], ['top combo', st => (st.topCombo >= 1 ? st.topCombo : '–')],
+    ['max spike', st => st.maxSpike], ['spikes (kills)', st => `${st.spikes} (${st.killSpikes})`],
+    ['surge releases', st => (st.surgeReleases === null ? '–' : `${st.surgeReleases} (${st.surgeReleased} lines)`)]
+  ];
+  const cw = Math.max(12, w);
+  out.push('', `Stats${stats.some(st => st.end.fromLastPiece) ? ' (≈: time taken from the last piece)' : ''}`);
+  out.push(`  ${pad('', 16)} ${lpad(names[0], cw)} ${lpad(names[1], cw)}`);
+  for (const [k, f] of rows) out.push(`  ${pad(k, 16)} ${lpad(f(stats[0]), cw)} ${lpad(f(stats[1]), cw)}`);
+  for (const st of stats) out.push(`  clears, ${names[st.player]}: ${clearsText(st)}`);
+  return out.join('\n');
+}
+
+function main(argv) {
+  const args = argv.filter(a => a !== '--all');
+  const file = args[0];
+  if (!file) {
+    console.error('usage: node evaluator/print-round.js <file.ttrm | timeline.json> [round] [--all]');
+    process.exit(1);
+  }
+  const json = JSON.parse(fs.readFileSync(file, 'utf8'));
+  let tl;
+  if (json.replay) {
+    const TT = require('./adapters/ttrm.js'); // Node only; loads the replay engine
+    const rounds = json.replay.rounds.length;
+    const round = args[1] ? Number(args[1]) : 1;
+    if (!Number.isInteger(round) || round < 1 || round > rounds) {
+      console.error(`round must be 1..${rounds}`);
+      process.exit(1);
+    }
+    tl = TT.rebuildRound(json, round - 1).timeline;
+  } else {
+    tl = json;
+  }
+  const problems = T.validateTimeline(tl);
+  if (problems.length) {
+    console.error('not a valid MatchTimeline:\n  ' + problems.slice(0, 10).join('\n  '));
+    process.exit(1);
+  }
+  console.log(formatRound(tl, CONFIG, { all: argv.includes('--all') }));
+}
+
+if (require.main === module) main(process.argv.slice(2));
+module.exports = { formatRound };

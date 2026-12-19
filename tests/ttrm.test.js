@@ -4,6 +4,9 @@ const path = require('path');
 const E = require('../engine.js');
 const T = require('../evaluator/timeline.js');
 const TT = require('../evaluator/adapters/ttrm.js');
+const L = require('../evaluator/labels.js');
+const S = require('../evaluator/stats.js');
+const CONFIG = require('../evaluator/config.js');
 
 let passed = 0;
 function test(name, fn) { fn(); passed++; console.log('ok  ' + name); }
@@ -134,6 +137,42 @@ test('a non-T spin (all-mini+) keeps its line clear type; b2b and attack come fr
   assert.strictEqual(recs.find(x => x.n === 5).clearType, 'tsms');
 });
 
+test("end: the loser ends at their last placement (= stored finaltime), the winner at the replay's frame count", () => {
+  assert.deepStrictEqual(tl.players.map(p => p.end.reason), ['winner', 'garbage']);
+  assert.strictEqual(tl.players[0].end.frame, 2069);
+  const last = recordsOf(1)[recordsOf(1).length - 1];
+  assert.deepStrictEqual(tl.players[1].end, { frame: last.frame, t: last.t, reason: 'garbage' });
+  assert.ok(Math.abs(last.t - fixture.replay.rounds[0].find(p => p.username === 'opponent').replay.results.stats.finaltime) < 1e-6);
+});
+
+test("surgeReleased is the engine's own amount: 0 on every placement of this round (no release)", () => {
+  assert.ok(tl.placements.every(r => r.surgeReleased === 0));
+});
+
+test('labels and stats match every stored stat the replay has (compareStats)', () => {
+  assert.deepStrictEqual(TT.compareStats(res), []);
+  const st = S.roundStats(tl);
+  assert.deepStrictEqual(st.map(s => [s.pieces, s.attack, s.garbageCleared, s.maxSpike, s.spikes, s.killSpikes]), [[56, 36, 13, 10, 1, 1], [42, 19, 7, 6, 0, 0]]);
+  assert.deepStrictEqual(st.map(s => s.seconds), [2069 / 60, 2069 / 60]);
+});
+
+test("the fixture's 10-line kill-spike, right at the threshold", () => {
+  assert.strictEqual(CONFIG.spike.minLines, 10);
+  const { spikes } = L.labelRound(tl);
+  assert.strictEqual(spikes.length, 1);
+  const s = spikes[0];
+  const sends = tl.placements.slice(s.first, s.last + 1).filter(r => r.player === 0 && r.sent > 0);
+  assert.deepStrictEqual(sends.map(r => [r.n, r.frame, r.sent]), [[51, 1841, 1], [52, 1860, 7], [53, 1898, 1], [54, 1934, 1]]);
+  assert.deepStrictEqual([s.player, s.lines, s.attack, s.sends, s.firstFrame, s.lastFrame, s.kill], [0, 10, 10, 4, 1841, 1934, true]);
+  // The opponent was pushed out 135 frames after the last send, taking 8 rows on their last placement.
+  assert.strictEqual(tl.players[1].end.frame - s.lastFrame, 135);
+  const took = recordsOf(1).filter(r => r.t >= s.startT && r.garbageIn > 0);
+  assert.deepStrictEqual(took.map(r => [r.n, r.frame, r.garbageIn]), [[42, 2069, 8]]);
+  // One line less and it's no spike; a window under 135 frames and it's no kill.
+  assert.strictEqual(L.findSpikes(tl, Object.assign({}, CONFIG, { spike: { minLines: 11, gapFrames: 60 } })).length, 0);
+  assert.strictEqual(L.findSpikes(tl, Object.assign({}, CONFIG, { killSpike: { windowFrames: 134 } }))[0].kill, false);
+});
+
 test('fromTtrm returns one valid timeline per round', () => {
   const tls = TT.fromTtrm(fixture);
   assert.strictEqual(tls.length, 1);
@@ -146,14 +185,15 @@ const files = fs.existsSync(replayDir) ? fs.readdirSync(replayDir).filter(f => f
 if (!files.length) {
   console.log('skipped: no replays/ folder');
 } else {
-  test(`every round of the ${files.length} replays in replays/ matches its stored stats`, () => {
+  test(`every round of the ${files.length} replays in replays/ matches its stored stats (rebuild, labels and stats)`, () => {
     const problems = [];
     let rounds = 0;
     for (const f of files) {
       const json = JSON.parse(fs.readFileSync(path.join(replayDir, f), 'utf8'));
       json.replay.rounds.forEach((_, r) => {
         rounds++;
-        for (const p of TT.checkRound(TT.rebuildRound(json, r))) problems.push(`${f} round ${r + 1}: ${p}`);
+        const round = TT.rebuildRound(json, r);
+        for (const p of TT.checkRound(round).concat(TT.compareStats(round))) problems.push(`${f} round ${r + 1}: ${p}`);
       });
     }
     assert.deepStrictEqual(problems, []);

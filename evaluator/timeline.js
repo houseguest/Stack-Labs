@@ -20,24 +20,33 @@
      clearType, allClear,       // see CLEAR_TYPES; allClear is its own flag because it always comes with a clear type
      attack, sent, cancelled,   // attack made; the part sent after cancelling; pending lines it cancelled
      garbageIn,                 // garbage rows that entered after this placement
-     b2b, combo, surge,         // state after the placement
+     b2b, combo, surge,         // state after the placement; surge = the charge held, before the garbage multiplier
+     surgeReleased,             // surge this placement released (after the multiplier, before cancelling), 0 if none
      boardBefore,               // before the piece lands
      boardAfter,                // after line clears AND after the garbageIn rows entered
      pendingBefore,             // [{ lines, readyFrame }], oldest first, before this placement cancels any
      opp                        // { height, pending, b2b, surge }: the opponent just before this placement
    }
    GarbageEvent, one per placement that sent garbage: { t, frame, from, to, lines, readyFrame }
-   MatchTimeline: { version, source, round, rules, players: [{ name, startBoard }], winner, placements, garbage }
-     winner = 0 | 1 | null (unknown or draw). placements and garbage are ordered by t. */
+   MatchTimeline: { version, source, round, rules, players: [{ name, startBoard, end }], winner, placements, garbage }
+     winner = 0 | 1 | null (unknown or draw). placements and garbage are ordered by t.
+     end = { frame, t, reason } when that player's game ended, or null if the source doesn't know.
+       reason = 'winner' | 'topout' (own stack) | 'garbage' (pushed out by garbage) | 'disconnect' | null.
+
+   Version 1 timelines (before end and surgeReleased) still validate; both read as null. Use endOf() to get
+   a player's end: it falls back to their last placement when end is null. */
 (function (root) {
   'use strict';
 
-  const VERSION = 1;
+  const VERSION = 2;
+  const VERSIONS = [1, 2];
   const BOARD_ROWS = 22;
   const CLEAR_TYPES = ['single', 'double', 'triple', 'quad', 'tss', 'tsd', 'tst', 'tsms', 'tsmd'];
+  const END_REASONS = ['winner', 'topout', 'garbage', 'disconnect', null];
   const FIELDS = ['round', 'player', 'n', 't', 'frame', 'piece', 'rot', 'x', 'y', 'cells', 'hold', 'next',
     'spin', 'allSpin', 'lines', 'clearType', 'allClear', 'attack', 'sent', 'cancelled', 'garbageIn',
-    'b2b', 'combo', 'surge', 'boardBefore', 'boardAfter', 'pendingBefore', 'opp'];
+    'b2b', 'combo', 'surge', 'surgeReleased', 'boardBefore', 'boardAfter', 'pendingBefore', 'opp'];
+  const NEW_IN_V2 = ['surgeReleased'];
   const ROTS = ['0', 'R', '2', 'L'];
 
   const msToFrame = t => Math.floor(t * 60 / 1000);
@@ -74,9 +83,11 @@
   const isBoard = rows => Array.isArray(rows) && rows.length >= BOARD_ROWS && rows.every(r => typeof r === 'string' && /^[.IJLOSTZG]{10}$/.test(r));
 
   // Returns a list of problems with one PlacementRecord (empty if it's fine).
-  function validateRecord(r) {
+  // version = the timeline's version: version 1 records may lack the fields added in version 2.
+  function validateRecord(r, version = VERSION) {
     if (!r || typeof r !== 'object') return ['not an object'];
-    const bad = FIELDS.filter(f => !(f in r)).map(f => `missing ${f}`);
+    const required = version === 1 ? FIELDS.filter(f => !NEW_IN_V2.includes(f)) : FIELDS;
+    const bad = required.filter(f => !(f in r)).map(f => `missing ${f}`);
     if (bad.length) return bad;
     const check = (ok, msg) => { if (!ok) bad.push(msg); };
     check(r.player === 0 || r.player === 1, 'player must be 0 or 1');
@@ -100,6 +111,7 @@
     check(isInt(r.b2b) && r.b2b >= -1, 'b2b must be an integer >= -1');
     check(isInt(r.combo) && r.combo >= -1, 'combo must be an integer >= -1');
     check(r.surge === null || isCount(r.surge), 'surge must be null or an integer >= 0');
+    check(r.surgeReleased == null || isCount(r.surgeReleased), 'surgeReleased must be null or an integer >= 0');
     for (const f of ['boardBefore', 'boardAfter']) check(isBoard(r[f]), `${f} must be at least ${BOARD_ROWS} rows of 10 cells`);
     const queueOk = Array.isArray(r.pendingBefore) && r.pendingBefore.every(g => g && isInt(g.lines) && g.lines > 0 && isCount(g.readyFrame));
     check(queueOk, 'pendingBefore must be a list of { lines > 0, readyFrame }');
@@ -115,14 +127,23 @@
     if (!tl || typeof tl !== 'object') return ['not an object'];
     const bad = [];
     const check = (ok, msg) => { if (!ok) bad.push(msg); };
-    check(tl.version === VERSION, `version must be ${VERSION}`);
-    check(Array.isArray(tl.players) && tl.players.length === 2 && tl.players.every(p => p && typeof p.name === 'string' && isBoard(p.startBoard)),
-      'players must be two { name, startBoard }');
+    check(VERSIONS.includes(tl.version), `version must be one of ${VERSIONS.join(', ')}`);
+    const playersOk = Array.isArray(tl.players) && tl.players.length === 2 && tl.players.every(p => p && typeof p.name === 'string' && isBoard(p.startBoard));
+    check(playersOk, 'players must be two { name, startBoard, end }');
+    if (playersOk) {
+      tl.players.forEach((p, i) => {
+        if (tl.version === 1 && !('end' in p)) return;
+        const e = p.end;
+        check('end' in p, `player ${i}: missing end`);
+        check(e === null || e === undefined || (isCount(e.frame) && typeof e.t === 'number' && e.t >= 0 && END_REASONS.includes(e.reason)),
+          `player ${i}: end must be null or { frame, t, reason } with reason one of ${END_REASONS.join(', ')}`);
+      });
+    }
     check(tl.winner === 0 || tl.winner === 1 || tl.winner === null, 'winner must be 0, 1 or null');
     if (!Array.isArray(tl.placements) || !Array.isArray(tl.garbage)) return bad.concat('placements and garbage must be lists');
     const lastN = [0, 0];
     tl.placements.forEach((r, i) => {
-      for (const p of validateRecord(r)) bad.push(`placement ${i}: ${p}`);
+      for (const p of validateRecord(r, tl.version)) bad.push(`placement ${i}: ${p}`);
       if (i > 0 && r.t < tl.placements[i - 1].t) bad.push(`placement ${i}: out of time order`);
       if (r.round !== tl.round) bad.push(`placement ${i}: round ${r.round} is not the timeline's round ${tl.round}`);
       if (r.player === 0 || r.player === 1) {
@@ -149,7 +170,18 @@
     return latest;
   }
 
-  const api = { VERSION, BOARD_ROWS, CLEAR_TYPES, FIELDS, msToFrame, clearTypeOf, stackHeight, mergeByTime, validateRecord, validateTimeline, stateAt };
+  // When a player's game ended: { frame, t, reason, fromLastPiece }. Uses players[i].end when there is one.
+  // Otherwise (version 1, or a source that doesn't know) it falls back to the player's last placement
+  // (frame 0 with none), with reason 'winner' for the known winner and null for anyone else.
+  function endOf(tl, player) {
+    const e = tl.players[player] && tl.players[player].end;
+    if (e) return { frame: e.frame, t: e.t, reason: e.reason, fromLastPiece: false };
+    let last = null;
+    for (const r of tl.placements) if (r.player === player) last = r;
+    return { frame: last ? last.frame : 0, t: last ? last.t : 0, reason: tl.winner === player ? 'winner' : null, fromLastPiece: true };
+  }
+
+  const api = { VERSION, VERSIONS, BOARD_ROWS, CLEAR_TYPES, END_REASONS, FIELDS, msToFrame, clearTypeOf, stackHeight, mergeByTime, validateRecord, validateTimeline, stateAt, endOf };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.StackTimeline = api;
 })(typeof window !== 'undefined' ? window : globalThis);
