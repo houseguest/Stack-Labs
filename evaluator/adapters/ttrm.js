@@ -155,8 +155,29 @@ function placementOf(piece, rotation, absBlocks) {
 const surgeOf = (b2b, o) => (o.b2bcharging && b2b >= o.b2bcharge_at ? b2b - o.b2bcharge_at + o.b2bcharge_base + 1 : 0);
 const clearTypeFor = (piece, spin, lines) => T.clearTypeOf(piece === 'T' ? spin : null, lines) || T.clearTypeOf(null, lines);
 
+// Opt-in (rebuildRound's { positions: true }): for every piece, two engine snapshots the move finder
+// (evaluator/moves.js) builds its position from. Wraps methods on this engine instance only, not the library.
+// - spawn: when a piece appears from the queue (not from hold), before any hold: piece in play, hold, queue.
+// - pre: inside the lock, at its first step (connect), before the board changes: garbage queue, frame and
+//   subframe, garbage multiplier, RNG, stats. hard = the piece was hard dropped (false = locked by lock delay).
+function capturePositions(s) {
+  const engine = s.engine;
+  s.positions = [];
+  let spawn = engine.snapshot();   // the first piece spawned in the constructor, before any listener existed
+  let hard = false;
+  engine.events.on('falling.new', e => { if (!e.isHold) spawn = engine.snapshot(); });
+  const hardDrop = engine.hardDrop;
+  engine.hardDrop = function () { hard = true; return hardDrop.apply(this, arguments); };
+  const connect = engine.connect;
+  engine.connect = function () {
+    s.positions.push({ spawn, pre: engine.snapshot(), hard, options: s.opts, initializer: engine.initializer });
+    hard = false;
+    return connect.apply(this, arguments);
+  };
+}
+
 // One player's engine plus everything the records need that the engine doesn't keep.
-function makeSim(p, i, o, opponentGameid, date, round) {
+function makeSim(p, i, o, opponentGameid, date, round, withPositions = false) {
   const engine = new Engine(engineParams(o, opponentGameid, date));
   const full = p.replay.events.find(e => e.type === 'full');
   const s = {
@@ -165,6 +186,7 @@ function makeSim(p, i, o, opponentGameid, date, round) {
     pending: [], arrived: new Map(), receivedAtConfirm: 0, lockCancel: 0, lockTanks: [], pre: null
   };
   s.startBoard = s.board;
+  if (withPositions) capturePositions(s);
   for (const ev of p.replay.events) (s.buckets[ev.frame] = s.buckets[ev.frame] || []).push(ev);
   const speed = o.garbagespeed;
 
@@ -230,13 +252,14 @@ const storedTotals = st => ({
 });
 
 // Replays round r (0-based) and returns the timeline plus everything needed to check it against the replay.
-function rebuildRound(json, r) {
+// opts.positions: also return, for each player, one position per placement (see capturePositions).
+function rebuildRound(json, r, opts = {}) {
   const info = readReplay(json).rounds[r];
   if (!info) throw new Error(`no round ${r + 1}`);
   const ps = playersOf(json, r);
   const date = new Date(json.ts);
   const round = r + 1;
-  const sims = ps.map((p, i) => makeSim(p, i, info.players[i].options, info.players[1 - i].gameid, date, round));
+  const sims = ps.map((p, i) => makeSim(p, i, info.players[i].options, info.players[1 - i].gameid, date, round, !!opts.positions));
   sims[0].other = sims[1];
   sims[1].other = sims[0];
 
@@ -286,6 +309,7 @@ function rebuildRound(json, r) {
 
   return {
     timeline, rebuilt, finalBoard,
+    positions: opts.positions ? sims.map(s => s.positions) : undefined,
     stored: ps.map(p => storedTotals(p.replay.results.stats)),
     storedStats: ps.map(p => p.replay.results.stats),
     storedAggregate: ps.map(p => p.replay.results.aggregatestats),
@@ -372,4 +396,5 @@ function fromTtrm(json) {
   return json.replay.rounds.map((_, r) => rebuildRound(json, r).timeline);
 }
 
-module.exports = { readReplay, rebuildRound, checkRound, compareStats, fromTtrm, optionsOf, ROWS };
+module.exports = { readReplay, rebuildRound, checkRound, compareStats, fromTtrm, optionsOf, ROWS,
+  letter, rowsOf, placementOf, surgeOf, clearTypeFor };
