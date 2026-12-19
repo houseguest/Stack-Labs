@@ -106,6 +106,60 @@
     return false;
   }
 
+  // Map string for sharing a board (used in lab.html / index.html links as #map=...).
+  // Rows from the BOTTOM up, joined by '/', empty rows on top left out.
+  // Each row is 10 characters: '.' empty, a piece letter, or 'G' for garbage.
+  function boardToMap(board) {
+    const rows = board.map(row => row.map(v => v || '.').join(''));
+    while (rows.length && rows[0] === '.'.repeat(W)) rows.shift();
+    return rows.reverse().join('/');
+  }
+  // Returns a board, or null if the string isn't a valid map.
+  function mapToBoard(str) {
+    const rows = String(str || '').split('/').filter(r => r !== '');
+    if (rows.length > H || rows.some(r => !/^[.IJLOSTZG]{10}$/.test(r))) return null;
+    const b = emptyBoard();
+    rows.forEach((r, i) => { b[H - 1 - i] = [...r].map(ch => ch === '.' ? null : ch); });
+    return b;
+  }
+
+  const SRS_TABLES = { JLSTZ: KICKS_JLSTZ, I: KICKS_I, r180: KICKS_180 };
+
+  // The list of (dx, dy) tests for rotating piece p from rotation r. dir: 1 = cw, -1 = ccw, 2 = 180.
+  // `tables` lets a tool swap in another kick set (e.g. SRS+) later.
+  function kickTable(p, r, dir, tables = SRS_TABLES) {
+    if (p === 'O') return [[0, 0]];
+    const to = (r + dir + 4) % 4;
+    return (dir === 2 ? tables.r180 : p === 'I' ? tables.I : tables.JLSTZ)[r + '>' + to];
+  }
+
+  // Every kick test for a rotation, in order, with the result of each one.
+  // The first test that fits is `used`; tests after it are listed but `tried: false`.
+  // `blocked` holds the cells that stop a test, including cells outside the walls or floor.
+  function kickTests(board, p, r, dir, x, y, tables) {
+    const to = (r + dir + 4) % 4;
+    let found = false;
+    return kickTable(p, r, dir, tables).map(([dx, dy], i) => {
+      const nx = x + dx, ny = y - dy; // tables are +y up, the board is +y down
+      const cells = ROT[p][to].map(([cx, cy]) => [nx + cx, ny + cy]);
+      const blocked = cells.filter(([bx, by]) => bx < 0 || bx >= W || by < 0 || by >= H || !!board[by][bx]);
+      const fits = blocked.length === 0, tried = !found, used = tried && fits;
+      if (used) found = true;
+      return { test: i + 1, from: r, to, dir, dx, dy, x: nx, y: ny, cells, blocked, fits, tried, used };
+    });
+  }
+
+  // The 3-corner check for a T at rotation r with box corner (x, y).
+  // corners = [TL, TR, BR, BL] around the T's center; walls and floor count as filled.
+  // front = how many of the two corners the T points toward are filled.
+  function tCorners(board, r, x, y) {
+    const cx = x + 1, cy = y + 1;
+    const filled = (fx, fy) => fx < 0 || fx >= W || fy >= H || (fy >= 0 && !!board[fy][fx]);
+    const corners = [[cx - 1, cy - 1], [cx + 1, cy - 1], [cx + 1, cy + 1], [cx - 1, cy + 1]].map(([a, b]) => filled(a, b));
+    const front = [[0, 1], [1, 2], [2, 3], [3, 0]][r].filter(i => corners[i]).length;
+    return { corners, count: corners.filter(Boolean).length, front };
+  }
+
   class Game {
     constructor(opts = {}) {
       this.rules = Object.assign({}, RULES, opts.rules || {});
@@ -184,19 +238,13 @@
     rotate(dir) {
       const c = this.cur;
       if (this.dead) return false;
-      const to = (c.r + dir + 4) % 4, key = c.r + '>' + to;
-      const kicks = c.p === 'O' ? [[0, 0]] : (dir === 2 ? KICKS_180 : c.p === 'I' ? KICKS_I : KICKS_JLSTZ)[key];
-      for (let i = 0; i < kicks.length; i++) {
-        const [kx, ky] = kicks[i];
-        if (!this.collides(c.p, to, c.x + kx, c.y - ky)) {
-          this.lastKick = { from: c.r, to, dir, test: i + 1, dx: kx, dy: ky };
-          c.r = to; c.x += kx; c.y -= ky;
-          this.lastAction = 'rotate';
-          this.afterShift();
-          return true;
-        }
-      }
-      return false;
+      const k = kickTests(this.board, c.p, c.r, dir, c.x, c.y).find(t => t.used);
+      if (!k) return false;
+      this.lastKick = { from: c.r, to: k.to, dir, test: k.test, dx: k.dx, dy: k.dy };
+      c.r = k.to; c.x = k.x; c.y = k.y;
+      this.lastAction = 'rotate';
+      this.afterShift();
+      return true;
     }
 
     drop() {
@@ -245,12 +293,9 @@
     detectSpin() {
       const c = this.cur;
       if (c.p !== 'T' || this.lastAction !== 'rotate') return null;
-      const cx = c.x + 1, cy = c.y + 1;
-      const filled = (x, y) => x < 0 || x >= W || y >= H || (y >= 0 && !!this.board[y][x]);
-      const occ = [[cx - 1, cy - 1], [cx + 1, cy - 1], [cx + 1, cy + 1], [cx - 1, cy + 1]].map(([x, y]) => filled(x, y)); // TL TR BR BL
-      if (occ.filter(Boolean).length < 3) return null;
-      const front = [[0, 1], [1, 2], [2, 3], [3, 0]][c.r]; // the two corners the T points toward
-      if (occ[front[0]] && occ[front[1]]) return 'full';
+      const t = tCorners(this.board, c.r, c.x, c.y);
+      if (t.count < 3) return null;
+      if (t.front === 2) return 'full';
       const k = this.lastKick;
       if (k && k.dir !== 2 && k.test === 5) return 'full'; // the far kick upgrades a mini
       return 'mini';
@@ -381,7 +426,7 @@
     }
   }
 
-  const api = { W, H, VISIBLE_TOP, SPAWN_Y, PIECES, ROT_NAMES, SHAPES, ROT, CENTER, KICKS_JLSTZ, KICKS_I, KICKS_180, RULES, rng, emptyBoard, collides, Game };
+  const api = { W, H, VISIBLE_TOP, SPAWN_Y, PIECES, ROT_NAMES, SHAPES, ROT, CENTER, KICKS_JLSTZ, KICKS_I, KICKS_180, SRS_TABLES, RULES, rng, emptyBoard, collides, kickTable, kickTests, tCorners, boardToMap, mapToBoard, Game };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.StackEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);

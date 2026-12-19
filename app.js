@@ -1,10 +1,10 @@
 /* Stack Lab page: input, drawing and the versus loop. Rules live in engine.js, the bot in bot.js. */
 {
-  const E = window.StackEngine, B = window.StackBot;
+  const E = window.StackEngine, B = window.StackBot, D = window.StackDraw;
+  const { COLORS, mino, ghostCell, box, miniPiece } = D;
   const $ = id => document.getElementById(id);
   const esc = v => String(v).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
 
-  const COLORS = { I: '#31c7ef', O: '#f7d308', T: '#b15bd8', S: '#42b642', Z: '#ef2029', J: '#3f6fe0', L: '#ef7921', G: '#6b6f78' };
   const ACTIONS = [['left', 'Move left'], ['right', 'Move right'], ['soft', 'Soft drop'], ['hard', 'Hard drop'], ['ccw', 'Rotate left'], ['cw', 'Rotate right'], ['r180', 'Rotate 180'], ['hold', 'Hold'], ['restart', 'Restart']];
   const DEFAULTS = {
     keys: { left: 'ArrowLeft', right: 'ArrowRight', soft: 'ArrowDown', hard: 'Space', ccw: 'KeyZ', cw: 'ArrowUp', r180: 'KeyA', hold: 'KeyC', restart: 'KeyR' },
@@ -31,14 +31,22 @@
   let lastKickText = '';
   const cvMe = $('cv-me'), cvOpp = $('cv-opp');
 
+  // A starting board from the SRS lab, passed in the link as #map=... (see boardToMap in engine.js).
+  let mapBoard = null;
+  function readMap() {
+    const m = /[#&]map=([^&]*)/.exec(location.hash);
+    mapBoard = m ? E.mapToBoard(decodeURIComponent(m[1])) : null;
+    $('map-info').hidden = !mapBoard;
+  }
+
   function setupRound() {
     const seed = S.seed !== '' && !isNaN(+S.seed) ? (+S.seed >>> 0) : Math.floor(Math.random() * 2 ** 31);
     const rules = { gravity: +S.gravity, garbageDelay: +S.garbageDelay, messiness: +S.messiness / 100 };
     roundMode = S.mode;
-    player = new E.Game({ seed, rules, onAttack: n => { if (opp && roundMode === 'bot') opp.receive(n); } });
-    // The bot gets the same piece order, like a ranked match. It places pieces itself, so no gravity.
+    player = new E.Game({ seed, rules, board: mapBoard, onAttack: n => { if (opp && roundMode === 'bot') opp.receive(n); } });
+    // The bot gets the same piece order (and the same starting board), like a ranked match. It places pieces itself, so no gravity.
     opp = roundMode === 'bot'
-      ? new E.Game({ seed, rules: Object.assign({}, rules, { gravity: 0, lockDelay: 1e12 }), onAttack: n => player.receive(n) })
+      ? new E.Game({ seed, board: mapBoard, rules: Object.assign({}, rules, { gravity: 0, lockDelay: 1e12 }), onAttack: n => player.receive(n) })
       : null;
     player.onLock = ev => { showAction($('act-me'), ev); renderLog(); };
     if (opp) opp.onLock = ev => showAction($('act-opp'), ev);
@@ -207,29 +215,6 @@
   sizer.observe($('me'));
   sizer.observe($('them'));
 
-  function mino(ctx, x, y, s, col) {
-    const edge = Math.max(2, s * 0.15);
-    ctx.fillStyle = col; ctx.fillRect(x + 0.5, y + 0.5, s - 1, s - 1);
-    ctx.fillStyle = 'rgba(255,255,255,0.25)'; ctx.fillRect(x + 0.5, y + 0.5, s - 1, edge);
-    ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fillRect(x + 0.5, y + s - 0.5 - edge, s - 1, edge);
-  }
-  function ghostCell(ctx, x, y, s, col) {
-    ctx.globalAlpha = 0.22; ctx.fillStyle = col; ctx.fillRect(x + 1, y + 1, s - 2, s - 2);
-    ctx.globalAlpha = 0.7; ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.strokeRect(x + 1.5, y + 1.5, s - 3, s - 3);
-    ctx.globalAlpha = 1;
-  }
-  function box(ctx, x, y, w, h) {
-    ctx.fillStyle = '#0d0f13'; ctx.fillRect(x, y, w, h);
-    ctx.strokeStyle = 'rgba(255,255,255,0.08)'; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
-  }
-  function miniPiece(ctx, p, x, y, w, h, c, col) {
-    const cells = E.ROT[p][0], xs = cells.map(a => a[0]), ys = cells.map(a => a[1]);
-    const minx = Math.min(...xs), miny = Math.min(...ys), s = c * 0.8;
-    const pw = (Math.max(...xs) - minx + 1) * s, ph = (Math.max(...ys) - miny + 1) * s;
-    const ox = x + (w - pw) / 2, oy = y + (h - ph) / 2;
-    for (const [cx, cy] of cells) mino(ctx, ox + (cx - minx) * s, oy + (cy - miny) * s, s, col || COLORS[p]);
-  }
-
   function drawRig(g, cv, mine) {
     const ctx = cv.getContext('2d'), c = cv._cell;
     if (!c || !g) return;
@@ -267,38 +252,16 @@
       used += h;
     }
 
-    ctx.fillStyle = '#08090b'; ctx.fillRect(bx, top, 10 * c, 20 * c);
-    ctx.strokeStyle = 'rgba(255,255,255,0.045)'; ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (let i = 1; i < 10; i++) { ctx.moveTo(bx + i * c + 0.5, top); ctx.lineTo(bx + i * c + 0.5, top + 20 * c); }
-    for (let i = 1; i < 20; i++) { ctx.moveTo(bx, top + i * c + 0.5); ctx.lineTo(bx + 10 * c, top + i * c + 0.5); }
-    ctx.stroke();
-
-    for (let y = E.SPAWN_Y; y < E.H; y++) for (let x = 0; x < E.W; x++) {
-      const v = g.board[y][x];
-      if (v) mino(ctx, bx + x * c, Y(y), c, COLORS[v]);
-    }
+    D.well(ctx, g.board, bx, top, c);
 
     if (!g.dead && g.cur) {
       const cur = g.cur, col = COLORS[cur.p], cells = E.ROT[cur.p][cur.r];
       if (S.overlays.ghost) { const gy = g.ghostY(); for (const [x, y] of cells) ghostCell(ctx, bx + (cur.x + x) * c, Y(gy + y), c, col); }
       for (const [x, y] of cells) mino(ctx, bx + (cur.x + x) * c, Y(cur.y + y), c, col);
-      if (mine && S.overlays.center) {
-        const n = E.SHAPES[cur.p].n, [ox, oy] = E.CENTER[cur.p], x0 = bx + cur.x * c, y0 = Y(cur.y);
-        ctx.save();
-        ctx.setLineDash([4, 4]); ctx.strokeStyle = 'rgba(255,255,255,0.5)'; ctx.lineWidth = 1;
-        ctx.strokeRect(x0 + 0.5, y0 + 0.5, n * c - 1, n * c - 1);
-        ctx.setLineDash([]);
-        ctx.fillStyle = '#fff'; ctx.strokeStyle = '#000'; ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.arc(x0 + ox * c, y0 + oy * c, Math.max(3, c * 0.17), 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-        ctx.restore();
-      }
+      if (mine && S.overlays.center) D.centerMark(ctx, cur.p, bx + cur.x * c, Y(cur.y), c);
     }
 
-    ctx.strokeStyle = 'rgba(255,255,255,0.25)'; ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(bx - 1, top); ctx.lineTo(bx - 1, top + 20 * c + 1); ctx.lineTo(bx + 10 * c + 1, top + 20 * c + 1); ctx.lineTo(bx + 10 * c + 1, top);
-    ctx.stroke();
+    D.wellBorder(ctx, bx, top, c);
     if (g.dead) { ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(bx, top, 10 * c, 20 * c); }
   }
 
@@ -399,6 +362,14 @@
   $('copy-log').addEventListener('click', () => copyText(JSON.stringify({ seed: player.seed, rules: player.rules, events: player.events }), 'Log'));
   $('copy-pos').addEventListener('click', () => copyText(JSON.stringify(player.snapshot(), null, 1), 'Position'));
 
+  // ---------- SRS lab hand-off ----------
+  $('to-lab').addEventListener('click', () => {
+    const c = player.cur, piece = c && !player.dead ? `&piece=${c.p},${c.r},${c.x},${c.y}` : '';
+    location.href = 'lab.html#map=' + encodeURIComponent(E.boardToMap(player.board)) + piece;
+  });
+  $('map-clear').addEventListener('click', () => { location.hash = ''; });
+  addEventListener('hashchange', () => { readMap(); setupRound(); phase = 'ready'; setOverlay(); hud(); });
+
   // ---------- settings ----------
   const FIELDS = [['mode', 'mode', 0], ['pps', 'pps', 1], ['dlines', 'dummyLines', 1], ['devery', 'dummyEvery', 1], ['das', 'das', 1], ['arr', 'arr', 1],
     ['sdf', 'sdf', 1], ['grav', 'gravity', 1], ['gdelay', 'garbageDelay', 1], ['mess', 'messiness', 1], ['seed', 'seed', 0]];
@@ -442,6 +413,7 @@
     if (d && d.S) S = merge(d.S);
     if (d && d.score) score = d.score;
     syncForm();
+    readMap();
     setupRound();
     phase = 'ready';
     setOverlay();

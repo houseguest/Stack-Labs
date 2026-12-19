@@ -14,9 +14,17 @@ Click the board and press **Enter** to start, **R** to restart. Keys, handling (
 | --- | --- |
 | `engine.js` | The rules: board, pieces, SRS kick tables, 7-bag, T-spin detection, attack, garbage. No drawing or input, so tools can reuse it. |
 | `bot.js` | The practice bot. Scores every drop position for the current and hold piece and picks the best. Never spins. |
-| `app.js` | The page: input handling, drawing, the versus loop, settings and the placement log. |
-| `index.html` | Layout and styles. |
+| `app.js` | The game page: input handling, drawing, the versus loop, settings and the placement log. |
+| `index.html` | Game layout and styles. |
+| `draw.js` | Canvas helpers shared by the game and the lab (blocks, well, rotation center). |
+| `lab.html`, `lab.js` | The SRS lab: build a board, place a piece, and step through every kick test of a rotation. |
 | `tests/engine.test.js` | Rules tests. Run with `node tests/engine.test.js`. |
+
+## SRS lab
+
+Open `lab.html` (or the link at the top of the game). Draw cells, put any piece anywhere, and rotate it: the panel lists every kick test in order, and the board shows each attempted position, the cells that block it, and the kick as an arrow. It also tells you what the placement would score if it locked there, including why a T-spin is full or mini.
+
+**Play this board in the game** opens the game with your board as the starting position (for you and the bot). **Edit this board in the lab** in the game goes the other way. Boards travel in the link as `#map=...`: rows from the bottom up, separated by `/`, with `.` for empty and a letter for each cell.
 
 ## Changing the rules
 

@@ -28,11 +28,13 @@ button:hover{background:#2e333e}
 header.band{padding-bottom:8px}
 header h1{font-size:clamp(32px,5vw,46px)}
 header p{margin:8px 0 0;color:var(--muted);max-width:68ch}
+a{color:var(--cyan)}
 kbd{font:600 13px Inter,sans-serif;background:#262a33;border:1px solid var(--line);border-radius:5px;padding:1px 6px}
 </style>
 <header class="band"><div class="wrap">
   <h1>Stack lab</h1>
   <p>A versus sandbox for testing your tools: standard SRS, 7-bag, hold, garbage and T-spins, against a bot. Click the board, press <kbd>Enter</kbd> to start, and <kbd>R</kbd> to restart. Keys and handling are below.</p>
+  <p><a href="lab.html">Open the SRS lab →</a> Build a board, step through every kick test, then play it here.</p>
 </div></header>
 
 <style>
@@ -68,6 +70,7 @@ canvas{display:block;max-width:100%}
     <div class="stats" id="st-me"></div>
     <div class="info" id="kick-info"></div>
     <div class="info" id="bag-info"></div>
+    <div class="info" id="map-info" hidden>Playing a board from the <a href="lab.html">SRS lab</a> (every round starts from it). <button type="button" id="map-clear" style="min-height:32px;padding:4px 10px;font-size:14px">Use an empty board</button></div>
   </section>
   <section class="rig" id="them" aria-label="Opponent">
     <div class="who"><h2 id="opp-name">Bot</h2><span id="opp-sub"></span></div>
@@ -146,7 +149,7 @@ textarea{width:100%;min-height:140px;background:#0d0f13;color:var(--ink);border:
   <div>
     <h2>Placement log</h2>
     <p class="note" style="margin-bottom:10px">Every piece you place is one "move": the piece, rotation, spin, clear, attack, kick test and bag position, plus the board after it. Copy the log as JSON to feed your evaluator, or grab the current position.</p>
-    <div class="btns"><button type="button" id="copy-log">Copy log (JSON)</button><button type="button" id="copy-pos">Copy current position</button></div>
+    <div class="btns"><button type="button" id="copy-log">Copy log (JSON)</button><button type="button" id="copy-pos">Copy current position</button><button type="button" id="to-lab">Edit this board in the lab</button></div>
     <p class="note" id="copy-msg" aria-live="polite"></p>
     <textarea id="copy-box" hidden aria-label="Copied text"></textarea>
     <div class="scroll"><table id="log"><thead><tr><th>#</th><th>Piece</th><th>Clear</th><th>Atk</th><th>Kick</th><th>Bag</th></tr></thead><tbody id="log-body"></tbody></table></div>
@@ -159,6 +162,7 @@ textarea{width:100%;min-height:140px;background:#0d0f13;color:var(--ink);border:
 </div></footer>
 
 <script src="engine.js"></script>
+<script src="draw.js"></script>
 <script src="bot.js"></script>
 <script src="app.js"></script>
 </body>

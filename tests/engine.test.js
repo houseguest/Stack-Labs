@@ -167,6 +167,73 @@ test('bag tracker lists the rest of the bag being dealt', () => {
   assert.ok(!snap.bag.remaining.includes(g.cur.p));
 });
 
+test('kickTests lists every test: wall-blocked, used, then not tried', () => {
+  const tests = E.kickTests(E.emptyBoard(), 'I', 1, 1, -2, 36);
+  assert.deepStrictEqual(tests.map(t => t.test), [1, 2, 3, 4, 5]);
+  assert.ok(!tests[0].fits && tests[0].blocked.every(([x]) => x < 0), 'test 1 is blocked by the left wall only');
+  assert.ok(!tests[1].fits);
+  assert.ok(tests[2].used && tests[2].x === 0 && tests[2].blocked.length === 0);
+  assert.ok(tests.slice(3).every(t => !t.tried && !t.used));
+  assert.strictEqual(tests.filter(t => t.used).length, 1);
+});
+
+test('rotate() always lands where kickTests says (random positions)', () => {
+  const rand = E.rng(99);
+  const board = E.emptyBoard();
+  for (let y = 30; y < E.H; y++) for (let x = 0; x < E.W; x++) if (rand() < 0.45) board[y][x] = 'G';
+  let kicked = 0; // rotations that needed test 2 or later
+  for (let i = 0; i < 3000; i++) {
+    const p = E.PIECES[Math.floor(rand() * 7)], r = Math.floor(rand() * 4), x = Math.floor(rand() * 12) - 2, y = 26 + Math.floor(rand() * 13);
+    const dir = [1, -1, 2][Math.floor(rand() * 3)];
+    if (E.collides(board, p, r, x, y)) continue;
+    const g = new E.Game({ seed: 1, board });
+    g.cur = { p, r, x, y, bag: 0, pos: 0 };
+    const k = E.kickTests(board, p, r, dir, x, y).find(t => t.used);
+    assert.strictEqual(g.rotate(dir), !!k);
+    if (k) { assert.deepStrictEqual([g.cur.r, g.cur.x, g.cur.y, g.lastKick.test], [k.to, k.x, k.y, k.test]); if (k.test > 1) kicked++; }
+  }
+  assert.ok(kicked > 50, 'the random boards should exercise real kicks');
+});
+
+// The SRS lab presets (lab.js) rely on these.
+test('lab preset: T-spin triple uses kick test 5', () => {
+  const g = new E.Game({ seed: 1, board: boardFrom(['X.........', 'XX........', 'X.........', 'X.XXXXXXXX', 'X..XXXXXXX', 'X.XXXXXXXX']) });
+  g.cur = { p: 'T', r: 0, x: 1, y: 35, bag: 0, pos: 0 };
+  assert.ok(g.rotate(1));
+  assert.strictEqual(g.lastKick.test, 5);
+  assert.strictEqual(g.lock().kind, 'T-spin triple');
+});
+
+test('lab preset: test 5 upgrades a mini (one front corner) to a full T-spin double', () => {
+  const g = new E.Game({ seed: 1, board: boardFrom(['X.........', 'XX........', 'X.........', 'X.XXXXXXXX', 'X..XXXXXXX', 'X..XXXXXXX']) });
+  g.cur = { p: 'T', r: 0, x: 1, y: 35, bag: 0, pos: 0 };
+  assert.ok(g.rotate(1));
+  assert.strictEqual(g.lastKick.test, 5);
+  const t = E.tCorners(g.board, g.cur.r, g.cur.x, g.cur.y);
+  assert.strictEqual(t.count, 3);
+  assert.strictEqual(t.front, 1);
+  assert.strictEqual(g.lock().kind, 'T-spin double');
+});
+
+test('lab preset: T-spin double needs no kick', () => {
+  const g = new E.Game({ seed: 1, board: boardFrom(['...X......', 'XXX...XXXX', 'XXXX.XXXXX']) });
+  g.cur = { p: 'T', r: 1, x: 3, y: 37, bag: 0, pos: 0 };
+  assert.ok(g.rotate(1));
+  assert.strictEqual(g.lastKick.test, 1);
+  assert.strictEqual(g.lock().kind, 'T-spin double');
+});
+
+test('map strings round-trip and reject bad input', () => {
+  const b = boardFrom(['..........', 'XXXX.XXXXX']);
+  b[E.H - 2][2] = 'T'; // piece letters are kept, not turned into garbage
+  const map = E.boardToMap(b);
+  assert.strictEqual(map, 'GGGG.GGGGG/..T.......');
+  assert.deepStrictEqual(E.mapToBoard(map), b);
+  assert.deepStrictEqual(E.mapToBoard(''), E.emptyBoard());
+  assert.strictEqual(E.mapToBoard('GGGG.GGGG'), null);   // 9 wide
+  assert.strictEqual(E.mapToBoard('GGGG.GGGGx'), null);  // unknown cell
+});
+
 test('bot survives 300 pieces with no garbage', () => {
   const g = new E.Game({ seed: 11, rules: { gravity: 0, lockDelay: 1e12 } });
   for (let i = 0; i < 300 && !g.dead; i++) B.execute(g, B.bestMove(g));
