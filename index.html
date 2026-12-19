@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stack lab</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@500;700&family=Inter:wght@400;600&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#101216;--panel:#181b21;--ink:#eef0f4;--muted:#a2a8b3;--line:#2b2f38;--well:#08090b;--accent:#ff5747;--cyan:#31c7ef}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Rubik,Inter,system-ui,sans-serif;margin:0;line-height:1.05}
+.band{padding-block:clamp(18px,3vw,40px);padding-inline:max(4vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+button,select,input{font:inherit;color:inherit}
+button{background:#262a33;border:1px solid var(--line);border-radius:8px;padding:10px 14px;min-height:44px;cursor:pointer}
+button:hover{background:#2e333e}
+:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header.band{padding-bottom:8px}
+header h1{font-size:clamp(32px,5vw,46px)}
+header p{margin:8px 0 0;color:var(--muted);max-width:68ch}
+kbd{font:600 13px Inter,sans-serif;background:#262a33;border:1px solid var(--line);border-radius:5px;padding:1px 6px}
+</style>
+<header class="band"><div class="wrap">
+  <h1>Stack lab</h1>
+  <p>A versus sandbox for testing your tools: standard SRS, 7-bag, hold, garbage and T-spins, against a bot. Click the board, press <kbd>Enter</kbd> to start, and <kbd>R</kbd> to restart. Keys and handling are below.</p>
+</div></header>
+
+<style>
+.arena{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:clamp(12px,2.5vw,32px);align-items:start}
+.rig{position:relative;outline:none}
+.rig .who{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:6px}
+.rig .who h2{font-size:20px}
+.rig .who span{color:var(--muted);font-size:14px}
+canvas{display:block;max-width:100%}
+.stage{position:relative;width:fit-content;max-width:100%}
+.overlay{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none}
+.overlay div{background:rgba(10,11,14,.88);border:1px solid var(--line);border-radius:12px;padding:16px 20px;text-align:center;max-width:300px;pointer-events:auto}
+.overlay b{display:block;font:700 clamp(22px,3vw,30px)/1.1 Rubik,sans-serif;margin-bottom:6px}
+.overlay .big{font-size:64px}
+.overlay[hidden]{display:none}
+.action{min-height:28px;font:700 18px Rubik,sans-serif;color:var(--cyan);opacity:0;transition:opacity .25s;margin-top:6px}
+.action.show{opacity:1}
+.stats{display:flex;flex-wrap:wrap;gap:4px 18px;margin:4px 0 0;font-size:14px;color:var(--muted)}
+.stats b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
+.info{font-size:14px;color:var(--muted);margin-top:6px}
+.info b{color:var(--ink);font-weight:600}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px}
+.card h3{font-size:18px;margin-bottom:6px}
+.card p{margin:0;color:var(--muted)}
+@media (max-width:760px){.arena{grid-template-columns:minmax(0,1fr)}}
+</style>
+<main class="band" style="padding-top:12px"><div class="wrap arena">
+  <section class="rig" id="me" tabindex="0" aria-label="Your board">
+    <div class="who"><h2>You</h2><span id="score"></span></div>
+    <div class="stage"><canvas id="cv-me" aria-label="Your playfield"></canvas>
+    <div class="overlay" id="ov"><div><b id="ov-title">Ready</b><span id="ov-text">Click here, then press Enter to start.</span><br><button id="start" type="button" style="margin-top:10px">Start</button></div></div></div>
+    <div class="action" id="act-me" aria-live="polite"></div>
+    <div class="stats" id="st-me"></div>
+    <div class="info" id="kick-info"></div>
+    <div class="info" id="bag-info"></div>
+  </section>
+  <section class="rig" id="them" aria-label="Opponent">
+    <div class="who"><h2 id="opp-name">Bot</h2><span id="opp-sub"></span></div>
+    <div class="stage"><canvas id="cv-opp" aria-label="Opponent playfield"></canvas></div>
+    <div class="card" id="opp-card" hidden><h3 id="opp-card-title"></h3><p id="opp-card-text"></p></div>
+    <div class="action" id="act-opp"></div>
+    <div class="stats" id="st-opp"></div>
+  </section>
+</div></main>
+
+<style>
+.panels{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(12px,2.5vw,32px);align-items:start}
+.panels h2{font-size:24px;margin-bottom:12px}
+fieldset{border:1px solid var(--line);border-radius:12px;padding:12px 16px 16px;margin:0 0 14px}
+legend{font:600 15px Inter,sans-serif;padding:0 6px}
+.row{display:grid;grid-template-columns:minmax(0,9em) minmax(0,1fr) 3.5em;gap:10px;align-items:center;margin:8px 0}
+.row label{font-size:15px;color:var(--muted)}
+.row output{font-variant-numeric:tabular-nums;text-align:right;font-size:15px}
+.row input[type=number],.row input[type=text],.row select{background:#0d0f13;border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:44px;font-size:16px;width:100%}
+.row input[type=range]{width:100%;accent-color:var(--cyan)}
+.note{font-size:14px;color:var(--muted);margin:4px 0 0}
+.checks{display:grid;grid-template-columns:repeat(auto-fit,minmax(13em,1fr));gap:4px 16px}
+.checks label{display:flex;gap:10px;align-items:center;min-height:44px;font-size:15px}
+.checks input{width:20px;height:20px;accent-color:var(--cyan)}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--muted);font-weight:600}
+td{font-variant-numeric:tabular-nums}
+.keys td:nth-child(2){font-weight:600}
+.keys button{min-height:36px;padding:6px 12px;font-size:14px}
+.scroll{overflow-x:auto}
+.btns{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}
+textarea{width:100%;min-height:140px;background:#0d0f13;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:10px;font:13px/1.4 ui-monospace,monospace}
+@media (max-width:900px){.panels{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="band" style="background:#14161b;border-top:1px solid var(--line)"><div class="wrap panels">
+  <div>
+    <h2>Settings</h2>
+    <fieldset>
+      <legend>Opponent</legend>
+      <div class="row"><label for="mode">Mode</label><select id="mode"><option value="bot">Bot</option><option value="dummy">Garbage dummy</option><option value="solo">Solo</option></select><span></span></div>
+      <div class="row" data-for="bot"><label for="pps">Bot speed</label><input type="range" id="pps" min="0.3" max="4" step="0.1"><output id="pps-out"></output></div>
+      <div class="row" data-for="dummy"><label for="dlines">Lines sent</label><input type="number" id="dlines" min="1" max="12" step="1"><span></span></div>
+      <div class="row" data-for="dummy"><label for="devery">Every (sec)</label><input type="number" id="devery" min="0.5" max="20" step="0.5"><span></span></div>
+      <p class="note">Mode changes start with the next round. Bot speed is pieces per second.</p>
+    </fieldset>
+    <fieldset>
+      <legend>Handling</legend>
+      <div class="row"><label for="das">DAS (ms)</label><input type="number" id="das" min="0" max="500" step="1"><span></span></div>
+      <div class="row"><label for="arr">ARR (ms)</label><input type="number" id="arr" min="0" max="200" step="1"><span></span></div>
+      <div class="row"><label for="sdf">Soft drop</label><input type="range" id="sdf" min="1" max="41" step="1"><output id="sdf-out"></output></div>
+    </fieldset>
+    <fieldset>
+      <legend>Rules (next round)</legend>
+      <div class="row"><label for="grav">Gravity (rows/s)</label><input type="number" id="grav" min="0" max="20" step="0.1"><span></span></div>
+      <div class="row"><label for="gdelay">Garbage delay (ms)</label><input type="number" id="gdelay" min="0" max="5000" step="50"><span></span></div>
+      <div class="row"><label for="mess">Messiness</label><input type="range" id="mess" min="0" max="100" step="5"><output id="mess-out"></output></div>
+      <div class="row"><label for="seed">Seed</label><input type="text" id="seed" placeholder="Random each round" inputmode="numeric"><span></span></div>
+      <p class="note" id="seed-note"></p>
+    </fieldset>
+    <fieldset>
+      <legend>Overlays</legend>
+      <div class="checks">
+        <label><input type="checkbox" id="ov-center">Rotation center and box</label>
+        <label><input type="checkbox" id="ov-kick">Last kick used</label>
+        <label><input type="checkbox" id="ov-bag">7-bag tracker</label>
+        <label><input type="checkbox" id="ov-ghost">Ghost piece</label>
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>Keys</legend>
+      <div class="scroll"><table class="keys"><thead><tr><th>Action</th><th>Key</th><th></th></tr></thead><tbody id="keys"></tbody></table></div>
+      <div class="btns"><button type="button" id="reset-settings">Reset all settings</button></div>
+    </fieldset>
+  </div>
+  <div>
+    <h2>Placement log</h2>
+    <p class="note" style="margin-bottom:10px">Every piece you place is one "move": the piece, rotation, spin, clear, attack, kick test and bag position, plus the board after it. Copy the log as JSON to feed your evaluator, or grab the current position.</p>
+    <div class="btns"><button type="button" id="copy-log">Copy log (JSON)</button><button type="button" id="copy-pos">Copy current position</button></div>
+    <p class="note" id="copy-msg" aria-live="polite"></p>
+    <textarea id="copy-box" hidden aria-label="Copied text"></textarea>
+    <div class="scroll"><table id="log"><thead><tr><th>#</th><th>Piece</th><th>Clear</th><th>Atk</th><th>Kick</th><th>Bag</th></tr></thead><tbody id="log-body"></tbody></table></div>
+    <p class="note" style="margin-top:14px">In the browser console, <code>stackLab.player</code> is your game, <code>stackLab.player.snapshot()</code> gives the current position, and <code>stackLab.engine</code> has the rules and kick tables.</p>
+  </div>
+</div></section>
+
+<footer class="band"><div class="wrap">
+  <p class="note">Unofficial practice tool. Rotation uses the standard SRS kick tables; the 180 kicks and the attack, combo and garbage values are common guideline-style numbers, not an exact copy of any one game. Edit <code>RULES</code> and the kick tables in <code>engine.js</code> to match what you're testing.</p>
+</div></footer>
+
+<script src="engine.js"></script>
+<script src="bot.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
