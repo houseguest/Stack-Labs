@@ -18,7 +18,24 @@
      a placement graded Inaccuracy or worse, every candidate again at cfg.recheckWidth, with the played move's near
      neighbours and the bigger-attack moves added. The second result is final.
    - Terminal outcomes override the eval: a move that tops out the mover is worth 0, a move that forces a kill
-     (killTest) is worth 1. */
+     (killTest) is worth 1.
+
+   Fixes, switches in config.js grading, all off by default:
+   - plausible > 0 (L): the strong-player model (policy.js, config.js policy) keeps, at the root and at every
+     look-ahead step, only the fewest moves whose probabilities add up to `plausible`; the played move and killing
+     moves are always kept at the root. The suggestion is the best of those by the eval, as before.
+   - opponentActs (S1): time moves on at the mover's own pace during a line (framesPerPiece); the opponent's attack
+     over that time (their rate over the last 10 s) first cancels what the line has sent; the mover's garbage that
+     was ready by the line's previous placement has entered and can't be cancelled (still scored as incoming).
+   - noNonTSpin (S2): no non-T spins after the first placement, unless the player made a non-T spin clear earlier
+     in the match.
+   - depth (S3): placements per line, as before. With plausible on and depth 1 or 2 this is L-short.
+   - twoJudges: the full model and the eval must both prefer a move: only moves the model rates at least as likely
+     as the played move are valued (at cfg.depth). Qualifying moves are those with a higher value than the played
+     move; among the qualifying moves within cutoffs.excellent (0.02) of the best value, the one the model rates
+     highest is the suggestion, and loss = its value - the played move's. None qualifies: the played move is Best.
+     Its playedRank is the full model's own rank of the played move among all live moves (doesn't depend on values);
+     the old rank (moves ahead on both judges) is kept as bothRank/bothTies ("no complaint rate"). */
 'use strict';
 const M = require('./moves.js');
 const E = require('./eval.js');
@@ -26,6 +43,7 @@ const S = require('./stats.js');
 const T = require('./timeline.js');
 const TT = require('./adapters/ttrm.js');
 const CONFIG = require('./config.js');
+const PO = require('./policy.js');
 
 const VERSION = 1;
 const EVAL_CFG = E.withWeights(CONFIG, 'fitted');
@@ -55,7 +73,7 @@ function prepareRound(json, r) {
     if (!cap) throw new Error(`round ${r + 1} player ${record.player} piece ${record.n}: no captured position`);
     return { record, cap, position: M.makePosition(cap) };
   });
-  return { tl: res.timeline, items };
+  return { tl: res.timeline, items, json, r };
 }
 
 // The eval position just before placement i, at its frame: placements 0..i-1, with the last-10-s output counted
@@ -73,38 +91,84 @@ function baseBefore(tl, i, evalCfg = EVAL_CFG) {
   return pos;
 }
 
+// The mover's time per piece and the opponent's attack per frame over the last 10 s before placement i (S1).
+function paceAt(tl, i) {
+  const rec = tl.placements[i], win = 600;
+  let mine = 0, oppAttack = 0;
+  for (let j = 0; j < i; j++) {
+    const r = tl.placements[j];
+    if (r.frame <= rec.frame - win) continue;
+    if (r.player === rec.player) mine++; else oppAttack += r.attack;
+  }
+  return { framesPerPiece: Math.min(120, win / Math.max(1, mine)), oppAttackPerFrame: oppAttack / win };
+}
+
+const isNonTSpinClear = r => r.spin && r.piece !== 'T' && r.lines > 0;
+// Per replay: for each round, whether each player made a non-T spin clear in it (filled lazily, earlier rounds only).
+const nonTSpinRounds = new WeakMap();
+// Did the mover make a non-T spin clear before placement i: earlier in this round or in an earlier round (S2)?
+function nonTSpinBefore(prep, i) {
+  const rec = prep.tl.placements[i];
+  for (let j = 0; j < i; j++) { const r = prep.tl.placements[j]; if (r.player === rec.player && isNonTSpinClear(r)) return true; }
+  if (!prep.json) return false;
+  let cache = nonTSpinRounds.get(prep.json);
+  if (!cache) { cache = []; nonTSpinRounds.set(prep.json, cache); }
+  for (let k = 0; k < prep.r; k++) {
+    if (!cache[k]) {
+      const t = TT.rebuildRound(prep.json, k).timeline;
+      cache[k] = [0, 1].map(p => t.placements.some(r => r.player === p && isNonTSpinClear(r)));
+    }
+    if (cache[k][rec.player]) return true;
+  }
+  return false;
+}
+
 // Everything gradePlacement needs for placement i of a prepared round.
-function contextAt(prep, i, evalCfg = EVAL_CFG) {
+function contextAt(prep, i, evalCfg = EVAL_CFG, opts = {}) {
   const { record, cap, position } = prep.items[i];
+  const cfg = opts.grading || CONFIG.grading;
   return {
     position, base: baseBefore(prep.tl, i, evalCfg), mover: record.player, t: record.t,
     played: { piece: record.piece, cells: record.cells, spin: record.spin },
-    boardBefore: record.boardBefore, opp: cap.opp || null
+    boardBefore: record.boardBefore, opp: cap.opp || null,
+    pace: paceAt(prep.tl, i),
+    nonTSpinBefore: cfg.noNonTSpin ? nonTSpinBefore(prep, i) : false
   };
 }
 
 // ---- Applying moves and scoring positions ----
 
 // Places `move` with the engine's own lock, with the garbage queue's tank switched off (nothing enters).
-// Returns the scratch engine (holding the result) and the lock result.
-function applyHeld(position, snap, move) {
+// S1: chunks ready by frame `enteredBy` have entered: they're taken out of the queue first (so this move can't
+// cancel them) and counted in `dropped`. Returns the scratch engine (holding the result), the lock result, dropped.
+function applyHeld(position, snap, move, enteredBy = null, speed = 0) {
   const eng = M.engineFor(position);
   eng.fromSnapshot(snap);
   if (move.fromHold && !eng.hold()) throw new Error('hold is not available in this position');
   M.writeState(eng, move.state);
   const q = eng.garbageQueue, tank = q.tank;
+  let dropped = 0;
+  if (enteredBy !== null) {
+    q.queue = q.queue.filter(g => { if (g.frame + speed <= enteredBy) { dropped += g.amount; return false; } return true; });
+  }
   q.tank = () => [];
   let res;
   try { res = eng.hardDrop(); } finally { q.tank = tank; }
-  return { eng, res };
+  return { eng, res, dropped };
 }
 
+// S1: placement `depth` of a line (1 = the move itself) is made at base frame + (depth - 1) * framesPerPiece;
+// garbage ready by the previous placement has entered.
+const enteredByFor = (sc, depth) => (sc.oppActs && depth >= 2 ? sc.base.frame + (depth - 2) * sc.fpp : null);
+
 // The mover's side of the eval position, from the engine. Unseen pieces are hidden.
-function moverSide(sc, eng, board, acc, known) {
+function moverSide(sc, eng, board, acc, known, entered = 0) {
   const b = sc.base.players[sc.mover];
+  const queue = eng.garbageQueue.queue.filter(g => g.amount > 0).map(g => ({ lines: g.amount, readyFrame: g.frame + sc.speed, estimated: false }));
+  if (entered > 0) queue.unshift({ lines: entered, readyFrame: sc.base.frame, estimated: false });   // entered, still scored as incoming
   return {
     board,
-    queue: eng.garbageQueue.queue.filter(g => g.amount > 0).map(g => ({ lines: g.amount, readyFrame: g.frame + sc.speed, estimated: false })),
+    queue,
     hold: known.holdKnown && eng.held ? TT.letter(eng.held) : null,
     next: [known.inPlayKnown ? TT.letter(eng.falling.symbol) : null],
     b2b: eng.stats.b2b, combo: eng.stats.combo, surge: TT.surgeOf(eng.stats.b2b, sc.position.options),
@@ -113,9 +177,12 @@ function moverSide(sc, eng, board, acc, known) {
 }
 
 // Both sides: the opponent gets everything the line sent as one new incoming chunk.
+// S1: what the opponent's attack over the line's time (placement acc.pieces) cancels of what the line sent.
+const oppCancel = (sc, acc) => (sc.oppActs ? sc.oppRate * Math.max(0, acc.pieces - 1) * sc.fpp : 0);
 function positionFor(sc, ps, acc) {
   const o = sc.base.players[1 - sc.mover];
-  const opp = acc.sent ? Object.assign({}, o, { queue: o.queue.concat([{ lines: acc.sent, readyFrame: sc.base.frame + sc.oppSpeed, estimated: true }]) }) : o;
+  const sent = Math.max(0, acc.sent - oppCancel(sc, acc));
+  const opp = sent > 0 ? Object.assign({}, o, { queue: o.queue.concat([{ lines: sent, readyFrame: sc.base.frame + sc.oppSpeed, estimated: true }]) }) : o;
   return { frame: sc.base.frame, players: sc.mover === 0 ? [ps, opp] : [opp, ps] };
 }
 
@@ -127,7 +194,8 @@ const health = (sc, ps) => {
 // One child of `node`: `move` placed, scored. known tracks which pieces the player could see:
 // pulled = how many pieces of the original queue have come out (into play or hold).
 function child(sc, node, move, npos) {
-  const { eng, res } = applyHeld(npos, node.snap, move);
+  const { eng, res, dropped } = applyHeld(npos, node.snap, move, enteredByFor(sc, node.depth + 1), sc.speed);
+  const entered = (node.entered || 0) + dropped;
   const known = Object.assign({}, node.known);
   if (move.fromHold) {
     if (node.holdEmpty) known.pulled++;   // hold from empty pulls the next queued piece into play
@@ -143,15 +211,23 @@ function child(sc, node, move, npos) {
   const depth = node.depth + 1;
   let p = 0, ps = null;
   if (!dead) {
-    ps = moverSide(sc, eng, board, acc, known);
+    ps = moverSide(sc, eng, board, acc, known, entered);
     p = E.evaluate(positionFor(sc, ps, acc), sc.evalCfg).p[sc.mover];
   }
   const kid = {
-    move, p, dead, acc, known, holdEmpty: !eng.held, attack, sent, lines: res.lines, spin: res.spin || null, depth,
+    move, p, dead, acc, known, holdEmpty: !eng.held, attack, sent, lines: res.lines, spin: res.spin || null, depth, entered,
     key: dead ? null : [board.join(''), eng.held, eng.falling.symbol, eng.stats.b2b, eng.stats.combo, eng.garbageQueue.size,
-      acc.attack, acc.sent, acc.output, +known.inPlayKnown, +known.holdKnown, known.pulled, depth].join('|')
+      acc.attack, acc.sent, acc.output, +known.inPlayKnown, +known.holdKnown, known.pulled, depth, entered].join('|')
   };
   if (depth === 1) { kid.board = board; kid.health = ps ? health(sc, ps) : -Infinity; }
+  // The model's features (policy.js): from this move's result, against the board it was placed on.
+  if (sc.features && !dead) {
+    kid.meas = PO.measures(board, eng.stats.b2b);
+    const x = PO.featuresOf(node.meas, { board, meas: kid.meas, incoming: sum(ps.queue.map(g => g.lines)), attack, sent, lines: res.lines,
+      piece: move.piece, spin: move.spin, fromHold: move.fromHold, cells: move.cells, combo: eng.stats.combo, p });
+    if (depth === 1) kid.feat = x;
+    kid.pol = sc.policy ? PO.score(sc.policy.oneply, x) : 0;
+  }
   return kid;
 }
 
@@ -165,13 +241,14 @@ function expand(sc, node) {
   const mv = M.findMoves(npos);
   let list = node.known.inPlayKnown ? mv.current : [];
   if (mv.hold && (node.holdEmpty ? node.known.pulled < sc.nextcount : node.known.holdKnown)) list = list.concat(mv.hold);
+  if (sc.noNonTSpin && node.depth >= 1) list = list.filter(m => !(m.piece !== 'T' && m.spin));
   const kids = list.map(m => Object.assign(child(sc, node, m, npos), { parent: node }));
   if (node.key) sc.cache.set(node.key, kids.map(k => { const t = Object.assign({}, k); delete t.parent; delete t.snap; return t; }));
   return kids;
 }
 
 function materialize(sc, c) {
-  if (!c.snap) c.snap = applyHeld(sc.position, c.parent.snap, c.move).eng.snapshot();
+  if (!c.snap) c.snap = applyHeld(sc.position, c.parent.snap, c.move, enteredByFor(sc, c.depth), sc.speed).eng.snapshot();
   return c;
 }
 
@@ -181,6 +258,14 @@ function dedupe(kids) {
   return kids.slice().sort((a, b) => b.p - a.p).filter(k => (k.key === null || !seen.has(k.key)) && (k.key === null || seen.add(k.key)));
 }
 
+// L: a node's children that the model finds plausible (dead ones aren't scored; if every child is dead, all of them).
+function plausibleKids(sc, kids) {
+  if (!sc.plausible) return kids;
+  const alive = kids.filter(k => !k.dead);
+  if (!alive.length) return kids;
+  return PO.plausible(alive.map(k => k.pol), sc.plausible).map(i => alive[i]);
+}
+
 // A root move's value: the best win chance after cfg.depth placements, keeping `width` boards per step.
 function lineValue(sc, c, width) {
   if (c.kills) return { v: 1, leaf: c };
@@ -188,7 +273,7 @@ function lineValue(sc, c, width) {
   if (sc.cfg.depth <= 1) return { v: c.p, leaf: c };
   let beam = [materialize(sc, c)];
   for (let d = 2; d <= sc.cfg.depth; d++) {
-    const kids = dedupe([].concat(...beam.map(n => expand(sc, n))));
+    const kids = dedupe([].concat(...beam.map(n => plausibleKids(sc, expand(sc, n)))));
     if (!kids.length) return { v: 0, leaf: beam[0] };
     if (d === sc.cfg.depth) return { v: kids[0].p, leaf: kids[0] };
     beam = kids.filter(k => !k.dead).slice(0, width).map(k => materialize(sc, k));
@@ -250,27 +335,40 @@ function damaged(played, near) {
 const moveOut = m => ({ piece: m.piece, fromHold: m.fromHold, rot: m.rot, x: m.x, y: m.y, spin: m.spin, cells: m.cells });
 function lineOf(leaf) {
   const out = [];
-  for (let n = leaf; n && n.move; n = n.parent) out.push({ piece: n.move.piece, fromHold: n.move.fromHold, rot: n.move.rot, x: n.move.x, spin: n.move.spin, attack: n.attack });
+  for (let n = leaf; n && n.move; n = n.parent) out.push({ piece: n.move.piece, fromHold: n.move.fromHold, rot: n.move.rot, x: n.move.x, spin: n.move.spin, attack: n.attack, lines: n.lines });
   return out.reverse();
 }
 
-// ctx = { position, base, mover, t, played: { piece, cells, spin }, boardBefore, opp }. opts.grading overrides
-// config.js grading (tests use small widths). Returns { state, ... }.
-function gradePlacement(ctx, opts = {}) {
+// The root of one placement: the scope, every move with its own result (topping out with the garbage really
+// entering), the played move, and, unless the position is lost or forced, the kill test and every move's 2-piece
+// score. Shared by gradePlacement and the model's features (fit-policy.js, with opts.features).
+function rootOf(ctx, opts = {}) {
   const cfg = opts.grading || CONFIG.grading;
   const evalCfg = opts.evalCfg || EVAL_CFG;
-  if (ctx.t < cfg.earlySeconds * 1000) return { state: 'early' };
   const { position, base, mover } = ctx;
+  const plausibleOn = cfg.plausible > 0;
+  const modelOn = plausibleOn || !!cfg.twoJudges;
+  const policy = modelOn ? (opts.policy || CONFIG.policy) : null;
+  if (modelOn && !policy) throw new Error('grading.plausible and grading.twoJudges need a fitted model (config.js policy)');
+  const pace = ctx.pace || { framesPerPiece: 60, oppAttackPerFrame: 0 };
   const sc = {
     cfg, evalCfg, position, base, mover, opp: ctx.opp, nextcount: position.options.nextcount,
     speed: position.options.garbagespeed, oppSpeed: ctx.opp ? ctx.opp.options.garbagespeed : position.options.garbagespeed,
-    cache: new Map(), killCache: new Map(), expansions: 0
+    cache: new Map(), killCache: new Map(), expansions: 0,
+    features: modelOn || !!opts.features, policy, twoJudges: !!cfg.twoJudges, plausible: plausibleOn ? cfg.plausible : 0,
+    oppActs: !!cfg.opponentActs, fpp: pace.framesPerPiece, oppRate: pace.oppAttackPerFrame,
+    noNonTSpin: !!cfg.noNonTSpin && !ctx.nonTSpinBefore
   };
   const pBefore = E.evaluate(base, evalCfg).p[mover];
   const root = {
-    snap: position.snapshot, depth: 0, key: null, acc: { attack: 0, sent: 0, output: 0, pieces: 0 },
+    snap: position.snapshot, depth: 0, key: null, acc: { attack: 0, sent: 0, output: 0, pieces: 0 }, entered: 0,
     known: { inPlayKnown: true, holdKnown: position.hold !== null, pulled: 0 }, holdEmpty: position.hold === null
   };
+  if (sc.features) {
+    const eng = M.engineFor(position);
+    eng.fromSnapshot(position.snapshot);
+    root.meas = PO.measures(TT.rowsOf(eng.board.state), eng.stats.b2b);
+  }
   const kids = expand(sc, root);
   for (const k of kids) {
     if (M.applyMove(position, k.move).topout) { k.dead = true; k.p = 0; }   // with the garbage really entering
@@ -278,11 +376,10 @@ function gradePlacement(ctx, opts = {}) {
   const want = M.cellKey(ctx.played.cells);
   const played = kids.find(k => k.move.piece === ctx.played.piece && k.move.spin === ctx.played.spin && M.cellKey(k.move.cells) === want);
   if (!played) throw new Error('the played move is not in the move list');
-  const playedDirtyAdded = E.dirtyRows(played.board) - E.dirtyRows(ctx.boardBefore);
-
   const alive = kids.filter(k => !k.dead);
-  if (!alive.length) return { state: 'lost', reason: 'every move tops out', pBefore, expansions: sc.expansions };
-  if (kids.length === 1 || (alive.length === 1 && alive[0] === played)) return { state: 'forced', pBefore, expansions: sc.expansions };
+  const out = { sc, cfg, evalCfg, pBefore, kids, played, alive, state: null };
+  if (!alive.length) { out.state = 'lost'; return out; }
+  if (kids.length === 1 || (alive.length === 1 && alive[0] === played)) { out.state = 'forced'; return out; }
 
   // Kill test, only where the opponent would be nearly out of room (cheap pre-check on the timeline's position).
   const o = base.players[1 - mover];
@@ -291,15 +388,40 @@ function gradePlacement(ctx, opts = {}) {
   // If the opponent tops out even with no new garbage, no move gets the kill (every move would).
   if (alive.some(k => k.kills) && killTest(sc, 0)) for (const k of alive) k.kills = false;
 
-  // 2-piece score for every move (its best follow-up with the next piece).
+  // 2-piece score for every move (its best follow-up with the next piece, over every child: never pruned).
   for (const k of kids) {
     if (k.dead) k.v2 = 0;
     else if (k.kills) k.v2 = 1;
-    else if (cfg.depth <= 1) k.v2 = k.p;
+    else if (cfg.depth <= 1 && !sc.features) k.v2 = k.p;   // the model's features need the real 2-piece score
     else { const g = expand(sc, materialize(sc, k)); k.v2 = g.length ? Math.max(...g.map(x => x.p)) : 0; }
   }
-  const top = new Set(kids.slice().sort((a, b) => b.v2 - a.v2).slice(0, cfg.screen));
-  const inFirst = k => top.has(k) || k === played || k.kills;
+  // L: the full model's score for every live move of the piece in play (features plus the 2-piece score).
+  if (policy) for (const k of alive) k.full = PO.score(policy.full, k.feat.concat([PO.logit(k.v2)]));
+  return out;
+}
+
+// ctx = { position, base, mover, t, played: { piece, cells, spin }, boardBefore, opp, pace, nonTSpinBefore }.
+// opts.grading overrides config.js grading (tests use small widths); opts.policy overrides config.js policy.
+// Returns { state, ... }.
+function gradePlacement(ctx, opts = {}) {
+  const cfg = opts.grading || CONFIG.grading;
+  if (ctx.t < cfg.earlySeconds * 1000) return { state: 'early' };
+  const R = rootOf(ctx, opts);
+  const { sc, pBefore, kids, played, alive } = R;
+  if (R.state === 'lost') return { state: 'lost', reason: 'every move tops out', pBefore, expansions: sc.expansions };
+  if (R.state === 'forced') return { state: 'forced', pBefore, expansions: sc.expansions };
+  const dirtyAdded = k => E.dirtyRows(k.board) - E.dirtyRows(ctx.boardBefore);
+  const playedDirtyAdded = dirtyAdded(played);
+
+  // The moves the method considers: the screen (best by 2-piece score), or for L the model's plausible moves.
+  // Two judges: the moves the model rates at least as likely as the played move.
+  const modelOrder = k => (k.full === undefined ? -Infinity : k.full);
+  const considered = sc.twoJudges
+    ? new Set(alive.filter(k => played.dead || k.full >= played.full - 1e-12))
+    : sc.plausible
+      ? new Set(PO.plausible(alive.map(k => k.full), sc.plausible).map(i => alive[i]))
+      : new Set(kids.slice().sort((a, b) => b.v2 - a.v2).slice(0, cfg.screen));
+  const inFirst = k => considered.has(k) || k === played || k.kills;
 
   const runPass = (list, width) => {
     const vals = new Map();
@@ -307,21 +429,57 @@ function gradePlacement(ctx, opts = {}) {
     let best = -1, bestKid = null;
     for (const c of list) if (vals.get(c).v > best) { best = vals.get(c).v; bestKid = c; }
     if (vals.get(played).v === best) bestKid = played;
+    if (sc.twoJudges) {
+      // Near-ties on value (within the Excellent cutoff) go to the move the model rates highest.
+      const pv = vals.get(played).v;
+      const near = list.filter(c => c !== played && vals.get(c).v > pv + 1e-12 && vals.get(c).v >= best - cfg.cutoffs.excellent - 1e-12);
+      bestKid = played;
+      for (const c of near) if (bestKid === played || modelOrder(c) > modelOrder(bestKid)) bestKid = c;
+      return { list, vals, best, bestKid, loss: vals.get(bestKid).v - pv, width };
+    }
     return { list, vals, best, bestKid, loss: best - vals.get(played).v, width };
   };
   let pass = runPass(kids.filter(inFirst), cfg.width);
   let firstPass = null;
   if (pass.loss > cfg.cutoffs.good) {
     firstPass = { loss: pass.loss, grade: gradeOf(pass.loss, cfg.cutoffs) };
-    const inSecond = k => inFirst(k) || isNear(k, played) || k.attack >= played.attack + cfg.missedAttack.lines;
+    // L keeps to the plausible moves; otherwise the near neighbours and bigger-attack moves join (for the labels).
+    const inSecond = sc.plausible || sc.twoJudges ? inFirst : k => inFirst(k) || isNear(k, played) || k.attack >= played.attack + cfg.missedAttack.lines;
     pass = runPass(kids.filter(inSecond), cfg.recheckWidth);
   }
   const { vals, best, bestKid, loss } = pass;
   const v = c => vals.get(c).v;
+
+  // The method's own rank of the played move: by value among the moves it
+  // searched, if it would have searched the played move anyway; otherwise after all of them, then by its own order
+  // (2-piece score, or for L the model's probability) among the moves it didn't search. playedRank counts only the
+  // moves strictly ahead; playedTies the other moves level with it (measures break ties at random: see
+  // compare-graders.js topCredit).
+  const others = pass.list.filter(k => k !== played);
+  const order = k => (sc.plausible || sc.twoJudges ? modelOrder(k) : k.v2);
+  const inList = considered.has(played) || played.kills;
+  const rest = inList ? others : kids.filter(k => k !== played && !pass.list.includes(k));
+  const key = inList ? v : order;
+  let playedRank = (inList ? 1 : 1 + others.length) + rest.filter(k => key(k) > key(played) + 1e-12).length;
+  let playedTies = rest.filter(k => Math.abs(key(k) - key(played)) <= 1e-12).length;
+  let both = null;
+  if (sc.twoJudges) {
+    // Move match without knowing the played move: the full model's own rank among all live moves.
+    both = { bothRank: playedRank, bothTies: playedTies };
+    const pk = modelOrder(played), other = kids.filter(k => k !== played);
+    playedRank = 1 + other.filter(k => modelOrder(k) > pk + 1e-12).length;
+    playedTies = other.filter(k => Math.abs(modelOrder(k) - pk) <= 1e-12).length;
+  }
+  const cleanNear = (c, d) => dirtyAdded(c) > 0 && pass.list.some(k => k !== c && !k.dead && dirtyAdded(k) <= 0 && v(k) >= v(c) - d - 1e-12);
+  const dirty = { best: dirtyAdded(bestKid), bestCleanNear02: cleanNear(bestKid, 0.02), bestCleanNear05: cleanNear(bestKid, 0.05),
+    played: playedDirtyAdded, playedCleanNear02: cleanNear(played, 0.02) };
+
   const summary = c => ({ move: moveOut(c.move), value: v(c), attack: c.attack, sent: c.sent, lines: c.lines, spin: c.spin,
     topout: c.dead, kills: !!c.kills, line: lineOf(vals.get(c).leaf) });
   const common = { pBefore, width: pass.width, searched: pass.list.length, expansions: sc.expansions, firstPass,
-    played: summary(played), best: summary(bestKid), playedDirtyAdded };
+    played: summary(played), best: summary(bestKid), playedDirtyAdded, playedRank, playedTies, dirty };
+  if (sc.plausible) common.plausible = considered.size;
+  if (both) Object.assign(common, both);
   if (best < cfg.lostBelow) return Object.assign({ state: 'lost', reason: 'best move under the lost threshold' }, common);
 
   const grade = gradeOf(loss, cfg.cutoffs);
@@ -351,7 +509,7 @@ function gradeAt(prep, i, opts = {}) {
   const head = { i, player: record.player, n: record.n, t: record.t };
   const cfg = opts.grading || CONFIG.grading;
   if (record.t < cfg.earlySeconds * 1000) return Object.assign(head, { state: 'early' });
-  return Object.assign(head, gradePlacement(contextAt(prep, i, opts.evalCfg || EVAL_CFG), opts));
+  return Object.assign(head, gradePlacement(contextAt(prep, i, opts.evalCfg || EVAL_CFG, opts), opts));
 }
 
 // ---- Per player ----
@@ -394,6 +552,6 @@ function gradeRound(json, r, opts = {}) {
 }
 
 module.exports = {
-  VERSION, GRADES, EVAL_CFG, gradeOf, accuracyOf, prepareRound, baseBefore, contextAt, applyHeld, gradePlacement, gradeAt,
-  killTest, summarize, openerOf, gradeRound, damaged, isNear
+  VERSION, GRADES, EVAL_CFG, gradeOf, accuracyOf, prepareRound, baseBefore, contextAt, paceAt, nonTSpinBefore, applyHeld, rootOf,
+  gradePlacement, gradeAt, killTest, summarize, openerOf, gradeRound, damaged, isNear, oppCancel, positionFor
 };

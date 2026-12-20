@@ -254,6 +254,154 @@ await test('worker threads give exactly the same results as one process', async 
   console.log(`    (${idx.length} placements, 3 workers)`);
 });
 
+// ---- the fixes ----
+
+const PO = require('../evaluator/policy.js');
+const modelOf = f => ({ full: { mean: PO.FEATURES.map(() => 0), sd: PO.FEATURES.map(() => 1), w: PO.FEATURES.map((_, j) => f(j)) },
+  oneply: { mean: PO.ONEPLY.map(() => 0), sd: PO.ONEPLY.map(() => 1), w: PO.ONEPLY.map((_, j) => f(j)) } });
+const FLAT = modelOf(() => 0);
+const SOME = modelOf(j => (((j * 7) % 5) - 2) / 4);   // an arbitrary, uneven model
+const ALL_ON = Object.assign({}, SMALL, { plausible: 0.9, opponentActs: true, noNonTSpin: true });
+
+await test('fixes are off by default; every graded result has the played move\'s rank and the dirty-move flags', () => {
+  assert.strictEqual(CONFIG.grading.plausible, 0);
+  assert.strictEqual(CONFIG.grading.opponentActs, false);
+  assert.strictEqual(CONFIG.grading.noNonTSpin, false);
+  const ctx = handBuilt({ rows: ['XXXX......', 'XXX...XXXX', 'XXXX.XXXXX'], piece: 'T', next: ['O', 'I', 'L', 'J', 'S'] });
+  const best = G.gradePlacement(withPlayed(ctx, pick(ctx, [[3, 1], [4, 1], [5, 1], [4, 0]], 'full')));
+  assert.strictEqual(best.playedRank, 1);
+  const flat = G.gradePlacement(withPlayed(ctx, pick(ctx, [[6, 2], [7, 2], [8, 2], [7, 3]])));
+  assert.ok(flat.playedRank > 1 && typeof flat.dirty.bestCleanNear02 === 'boolean');
+});
+
+await test('S1: garbage ready by an earlier placement has entered (can\'t be cancelled, still incoming); the opponent cancels at their rate', () => {
+  const ctx = handBuilt({ rows: ['XXXX......', 'XXX...XXXX', 'XXXX.XXXXX'], piece: 'T', next: ['O', 'I', 'L', 'J', 'S'], garbage: [{ amount: 3, ready: true }, { amount: 2 }] });
+  const tsd = movesOf(ctx).find(m => sameCells(m, [[3, 1], [4, 1], [5, 1], [4, 0]]) && m.spin === 'full');
+  const speed = ctx.position.options.garbagespeed;
+  const kept = G.applyHeld(ctx.position, ctx.position.snapshot, tsd);
+  assert.strictEqual(kept.dropped, 0);
+  const cut = G.applyHeld(ctx.position, ctx.position.snapshot, tsd, ctx.position.snapshot.frame, speed);
+  assert.strictEqual(cut.dropped, 3);                                       // the ready chunk entered
+  // Without S1 the TSD cancels the ready chunk first; with it, only the 2-line chunk is left to cancel.
+  assert.ok(kept.eng.garbageQueue.queue.every(g => g.amount <= 2) && cut.eng.garbageQueue.size <= 2);
+  assert.ok(kept.res.garbage.reduce((x, y) => x + y, 0) <= cut.res.garbage.reduce((x, y) => x + y, 0));   // less to cancel: at least as much sent
+  const sc = { oppActs: true, oppRate: 0.01, fpp: 30, mover: 0, oppSpeed: 20, base: { frame: 100, players: [{}, { queue: [] }] } };
+  assert.ok(Math.abs(G.oppCancel(sc, { pieces: 3 }) - 0.6) < 1e-12);
+  assert.strictEqual(G.oppCancel(Object.assign({}, sc, { oppActs: false }), { pieces: 3 }), 0);
+  assert.ok(Math.abs(G.positionFor(sc, {}, { sent: 2, pieces: 3 }).players[1].queue[0].lines - 1.4) < 1e-12);
+  assert.strictEqual(G.positionFor(sc, {}, { sent: 2, pieces: 1 }).players[1].queue[0].lines, 2);   // the move itself: not cancelled yet
+});
+
+await test('S2: no line has a non-T spin after its first placement (when the player has made none before)', () => {
+  let checked = 0;
+  const grading = Object.assign({}, SMALL, { noNonTSpin: true });
+  for (const i of late.filter((_, k) => k % 6 === 2)) {
+    const ctx = G.contextAt(prep, i, G.EVAL_CFG, { grading });
+    if (ctx.nonTSpinBefore) continue;
+    const r = G.gradePlacement(ctx, { grading });
+    if (r.state !== 'graded') continue;
+    for (const s of [r.played, r.best]) assert.ok(!s.line.slice(1).some(x => x.piece !== 'T' && x.spin), JSON.stringify(s.line));
+    checked++;
+  }
+  assert.ok(checked > 0);
+  console.log(`    (${checked} placements)`);
+});
+
+await test('L with p = 1 and a flat model is the full search with no screening', () => {
+  const ctx = handBuilt({ rows: ['XXXX......', 'XXX...XXXX', 'XXXX.XXXXX'], piece: 'T', next: ['O', 'I', 'L', 'J', 'S'] });
+  const played = withPlayed(ctx, pick(ctx, [[6, 2], [7, 2], [8, 2], [7, 3]]));
+  const small = { width: 4, recheckWidth: 4 };
+  const a = G.gradePlacement(played, { grading: Object.assign({}, CONFIG.grading, small, { plausible: 1 }), policy: FLAT });
+  const b = G.gradePlacement(played, { grading: Object.assign({}, CONFIG.grading, small, { screen: 1000 }) });
+  assert.strictEqual(a.loss, b.loss);
+  assert.strictEqual(a.best.value, b.best.value);
+  assert.strictEqual(a.played.value, b.played.value);
+  assert.strictEqual(a.plausible, movesOf(ctx).length);
+});
+
+await test('L: the played move is always valued; plausible sets are smaller than the move list', () => {
+  for (const i of late.filter((_, k) => k % 10 === 5)) {
+    const r = G.gradeAt(prep, i, { grading: Object.assign({}, SMALL, { plausible: 0.9 }), policy: SOME });
+    if (r.state !== 'graded') continue;
+    assert.ok(typeof r.played.value === 'number' && r.plausible >= 1 && r.plausible < 60);
+  }
+});
+
+await test('Two judges: with a flat model it is the plain short search up to near-ties; moves the model prefers but values lower leave the played move Best', () => {
+  const ctx = handBuilt({ rows: ['XXXX......', 'XXX...XXXX', 'XXXX.XXXXX'], piece: 'T', next: ['O', 'I', 'L', 'J', 'S'] });
+  const played = withPlayed(ctx, pick(ctx, [[6, 2], [7, 2], [8, 2], [7, 3]]));   // the flat T, far from the TSD
+  const g = sw => Object.assign({}, CONFIG.grading, { depth: 1 }, sw);
+  const flat = G.gradePlacement(played, { grading: g({ twoJudges: true }), policy: FLAT });
+  const plain = G.gradePlacement(played, { grading: g({ screen: 1000 }) });
+  // Flat model: every move qualifies on the model, so the suggestion is within the Excellent cutoff of the best value.
+  assert.ok(flat.loss <= plain.loss + 1e-12 && flat.loss >= plain.loss - CONFIG.grading.cutoffs.excellent - 1e-12, `${flat.loss} vs ${plain.loss}`);
+  assert.ok(sameCells(plain.best.move, [[3, 1], [4, 1], [5, 1], [4, 0]]), JSON.stringify(plain.best.move.cells));
+  // Landing high is all this model likes: the moves it rates above the flat T all have a lower value.
+  const L = PO.FEATURES.indexOf('landing');
+  const high = modelOf(j => (j === L ? 10 : 0));
+  const r = G.gradePlacement(played, { grading: g({ twoJudges: true }), policy: high });
+  assert.strictEqual(r.grade, 'Best');
+  assert.strictEqual(r.loss, 0);
+  assert.strictEqual(r.bothRank, 1);        // no move beats it on both judges ("no complaint")
+  assert.ok(r.playedRank > 1);              // but the model's own rank puts higher-landing moves ahead
+});
+
+await test('Two judges: among qualifying near-ties the suggestion is the move the model rates highest', () => {
+  // This model only likes landing low; at 1 placement the values are the plain short search's.
+  const L = PO.FEATURES.indexOf('landing');
+  const low = modelOf(j => (j === L ? -10 : 0));
+  const landing = cells => cells.reduce((s, c) => s + 40 - c[1], 0) / cells.length;
+  const g = sw => Object.assign({}, CONFIG.grading, { depth: 1 }, sw);
+  let checked = 0;
+  for (const i of late.filter((_, k) => k % 6 === 1)) {
+    const ctx = G.contextAt(prep, i);
+    const plain = G.gradePlacement(ctx, { grading: g({ screen: 1000 }) });
+    const tj = G.gradePlacement(ctx, { grading: g({ twoJudges: true }), policy: low });
+    if (plain.state !== 'graded' || tj.state !== 'graded') continue;
+    assert.ok(tj.loss <= plain.loss + 1e-12);
+    // The plain best qualifies when the model rates it at least as likely as the played move and it beats it.
+    if (plain.loss > 0 && landing(plain.best.move.cells) <= landing(tj.played.move.cells) + 1e-9) {
+      checked++;
+      assert.ok(tj.best.value >= plain.best.value - CONFIG.grading.cutoffs.excellent - 1e-12);
+      assert.ok(landing(tj.best.move.cells) <= landing(plain.best.move.cells) + 1e-9);
+    }
+  }
+  assert.ok(checked > 0);
+});
+
+await test('L-short at 1 placement gives the model the real 2-piece score', () => {
+  const i = late[3];
+  const ctx = G.contextAt(prep, i);
+  const short = G.rootOf(ctx, { grading: Object.assign({}, CONFIG.grading, { plausible: 0.9, depth: 1 }), policy: SOME });
+  const deep = G.rootOf(ctx, { features: true });
+  assert.deepStrictEqual(short.alive.map(k => k.v2), deep.alive.map(k => k.v2));
+  assert.ok(short.alive.some(k => k.v2 !== k.p));
+});
+
+await test('no peeking with every fix on (and with Two judges): queue scramble and replay cut change nothing', () => {
+  const PIECES = ['i', 'j', 'l', 'o', 's', 't', 'z'];
+  const scramble = (snap, seen) => {
+    const f = q => ({ value: q.value.map((p, k) => (k < seen ? p : PIECES[(PIECES.indexOf(p) + 1 + (k % 6)) % 7])), bag: q.bag });
+    return Object.assign({}, snap, { queue: f(snap.queue), _queue: f(snap._queue) });
+  };
+  for (const opts of [{ grading: ALL_ON, policy: SOME }, { grading: Object.assign({}, SMALL, { twoJudges: true, depth: 1 }), policy: SOME }])
+  for (const i of late.filter((_, k) => k % 12 === 4)) {
+    const ctx = G.contextAt(prep, i, G.EVAL_CFG, opts), seen = ctx.position.options.nextcount;
+    const a = G.gradePlacement(ctx, opts);
+    const b = G.gradePlacement(Object.assign({}, ctx, {
+      position: Object.assign({}, ctx.position, { snapshot: scramble(ctx.position.snapshot, seen) }),
+      opp: ctx.opp && Object.assign({}, ctx.opp, { spawn: scramble(ctx.opp.spawn, seen), now: scramble(ctx.opp.now, seen) })
+    }), opts);
+    assert.strictEqual(strip(b), strip(a), `scramble, placement ${i}`);
+    const rec = tl.placements[i];
+    const cut = JSON.parse(JSON.stringify(fixture));
+    for (const p of cut.replay.rounds[0]) p.replay.events = p.replay.events.filter(e => !['keydown', 'keyup', 'ige'].includes(e.type) || e.frame <= rec.frame);
+    const prep2 = G.prepareRound(cut, 0);
+    const j = prep2.tl.placements.findIndex(x => x.player === rec.player && x.n === rec.n);
+    assert.strictEqual(strip(G.gradeAt(prep2, j, opts)), strip(G.gradeAt(prep, i, opts)), `cut, placement ${i}`);
+  }
+});
+
 await test('opener numbers and per-player summary', () => {
   const op = G.openerOf(tl, 0);
   const recs = tl.placements.filter(r => r.player === 0).slice(0, 14);

@@ -31,7 +31,7 @@ const RUNS = path.join(ROOT, 'replays', 'm4-runs');
 const LOG = path.join(ROOT, 'replays', 'm4-tests.json');
 // Everything that can change a grade. The prediction run refuses while any of these has uncommitted changes.
 const CODE_FILES = ['evaluator/grade.js', 'evaluator/grade-pool.js', 'evaluator/check-grades.js', 'evaluator/config.js', 'evaluator/eval.js',
-  'evaluator/moves.js', 'evaluator/adapters/ttrm.js', 'evaluator/timeline.js', 'evaluator/stats.js', 'package.json', 'package-lock.json'];
+  'evaluator/moves.js', 'evaluator/adapters/ttrm.js', 'evaluator/timeline.js', 'evaluator/stats.js', 'evaluator/policy.js', 'package.json', 'package-lock.json'];
 const LEARNING = { salt: 'stack-lab-m4-learning-1', matches: 6, maxWithYou: 2 };
 const PREDICTION = { salt: 'stack-lab-m4-prediction-1', share: 1 / 3 };
 const BLOCK = 10;                 // placements per worker task

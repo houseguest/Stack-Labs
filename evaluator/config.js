@@ -75,7 +75,31 @@
       missedAttack: { lines: 2 },              // an alternative with this much more attack (before cancelling)
       misdrop: { nearLoss: 0.05, gap: 0.10 },  // the near move's own loss at most nearLoss, and at least gap better
       kill: { preSafeRows: 2 },                // run the kill test only if the opponent would have at most this many safe rows
-      great: { within: 0.02, gap: 0.10 }
+      great: { within: 0.02, gap: 0.10 },
+      // Fixes compared by compare-graders.js. All off: grades are as before.
+      plausible: 0,           // L: > 0 keeps only the strong-player model's plausible moves (probabilities adding up to this); needs `policy`
+      opponentActs: false,    // S1: the opponent's attack cancels what a line sends, at their recent rate; entered garbage can't be cancelled
+      noNonTSpin: false,      // S2: no non-T spins after a line's first placement, unless the player made one earlier in the match
+      twoJudges: false        // a move is suggested only if the model rates it at least as likely as the played move and its value is higher
+    },
+
+    // The strong-player move model (policy.js), fitted by fit-policy.js on the fitting side of the strong split only.
+    // eval and evalFitted aren't touched by it.
+    policy: {
+      // Features in policy.js order (FEATURES); full = every feature, oneply = without v2 (used inside the look-ahead).
+      // Fitted on the strong split's fitting side (13 matches, 12,299 placements: a seeded half after 20 s);
+      // penalty by leave-one-group-out cross-validation. Report: replays/m4-policy/report.md. Frozen before the test.
+      full: {
+        mean: [7.58311, 1.67448, 2.23361, 1.75768, 1.51763, 0.0931747, 0.054572, 0.145178, 11.2025, 10.0718, 0.0382882, 0.00716274, 0.00171857, 0.00198096, 0.00396192, 0.00424169, 0.00173769, 0.00000173769, 0.0236708, 0.0119223, 0.0192344, 0.118847, 0.0212276, 0.505072, -0.0883241, 0.0959907],
+        sd: [5.17133, 1.77266, 2.45435, 2.81534, 1.7962, 0.290677, 0.227143, 0.352281, 4.29157, 4.27275, 0.191891, 0.0843293, 0.04142, 0.0444639, 0.062819, 0.06499, 0.0416493, 0.00131821, 0.152021, 0.108536, 0.204285, 0.982149, 0.295464, 0.499974, 1.05663, 1.09797],
+        w: [0.00195167, 0.630283, -4.10531, -1.18573, -1.42774, -0.124801, 0.387057, -0.226019, -0.000595516, -0.581563, -0.161904, -0.082603, -0.104703, -0.120942, 0.0458413, 0.00749393, 0.00856709, 0.00735751, -0.219203, -0.0152394, 0.110535, -0.186828, 0.0255092, -0.177263, 0.783489, 4.80355]
+      },
+      oneply: {
+        mean: [7.58311, 1.67448, 2.23361, 1.75768, 1.51763, 0.0931747, 0.054572, 0.145178, 11.2025, 10.0718, 0.0382882, 0.00716274, 0.00171857, 0.00198096, 0.00396192, 0.00424169, 0.00173769, 0.00000173769, 0.0236708, 0.0119223, 0.0192344, 0.118847, 0.0212276, 0.505072, -0.0883241],
+        sd: [5.17133, 1.77266, 2.45435, 2.81534, 1.7962, 0.290677, 0.227143, 0.352281, 4.29157, 4.27275, 0.191891, 0.0843293, 0.04142, 0.0444639, 0.062819, 0.06499, 0.0416493, 0.00131821, 0.152021, 0.108536, 0.204285, 0.982149, 0.295464, 0.499974, 1.05663],
+        w: [0.0420861, 0.850666, -4.47425, -1.18718, -1.41686, -0.178064, 0.459108, -0.320579, -0.0493716, -0.568058, -0.173238, -0.0908752, -0.112894, -0.121299, 0.066572, 0.000613937, 0.0105619, 0.00824015, -0.196331, -0.00674112, 0.129073, -0.295934, 0.0194922, -0.200773, 4.51646]
+      },
+      lambda: { full: 0.0001, oneply: 0.0001 }
     }
   };
 
