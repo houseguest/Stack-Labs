@@ -24,6 +24,12 @@
    - GarbageEvent.readyFrame = send frame + garbagespeed: the earliest; the real arrival depends on the network.
    - opp is read from the other player's engine at the same frame. Within one frame player 0 ticks first.
    - Players keep the leaderboard order in every round. timeline.round is 1-based; the `r` arguments are 0-based.
+   - Opt-in (rebuildRound's { paths: true }, used by make-review.js): each record also gets `path`, the falling piece
+     from spawn to lock, one entry per frame in which it changed: [frame, x, y, r] with x, y as in the record (top-left
+     of the SRS box, engine.js coordinates) and r the rotation index (0..3, engine.js ROT). The first entry (the
+     spawn) and each hold swap add the piece, the hold and the next queue as they were then: [frame, x, y, r, piece,
+     hold ('' if none), next (string)]. The last entry is where it locked. (A record's own `next` is the queue at the
+     lock, which a hold from an empty hold has already moved on by one piece; the spawn entry has the queue before.)
 
    Received garbage is counted two ways, and both are checked:
    - the engine counts lines when they arrive (an `interaction` event), so
@@ -184,8 +190,49 @@ function capturePositions(s) {
   };
 }
 
+// Opt-in (rebuildRound's { paths: true }): the falling piece's path for each record (format at the top of this file).
+// Order inside a lock: falling.lock.pre (piece placed), then the next piece spawns (falling.new), then falling.lock,
+// so the path is closed at lock.pre and attached to the record at falling.lock.
+function capturePaths(s) {
+  const engine = s.engine;
+  const queueText = () => Array.from(engine.queue).slice(0, 5).map(letter).join('');
+  const where = () => {
+    const f = engine.falling, piece = letter(f.symbol);
+    const pos = placementOf(piece, f.rotation, f.absoluteBlocks);
+    return { piece, x: pos.x, y: pos.y, r: f.rotation };
+  };
+  let lastFrame = 0;
+  // full: also the piece, hold and next queue (at a spawn or a hold swap).
+  const entry = (full) => {
+    const w = where();
+    lastFrame = Math.max(lastFrame, engine.frame);
+    const e = [lastFrame, w.x, w.y, w.r];
+    if (full) e.push(w.piece, engine.held ? letter(engine.held) : '', queueText());
+    return e;
+  };
+  const same = (e, f) => e[1] === f[1] && e[2] === f[2] && e[3] === f[3];
+  s.path = [entry(true)];   // the first piece spawned in the constructor
+  s.donePath = null;
+  engine.events.on('falling.new', e => {
+    if (e.isHold) { if (s.path) s.path.push(entry(true)); }
+    else s.path = [entry(true)];
+  });
+  engine.events.on('falling.lock.pre', () => {
+    const e = entry();
+    if (s.path && !same(s.path[s.path.length - 1], e)) s.path.push(e);
+    s.donePath = s.path;
+    s.path = null;
+  });
+  // Called after every tick: one entry for each frame the piece moved or turned.
+  s.afterTick = () => {
+    if (!s.path || !engine.falling || engine.toppedOut) return;
+    const e = entry();
+    if (!same(s.path[s.path.length - 1], e)) s.path.push(e);
+  };
+}
+
 // One player's engine plus everything the records need that the engine doesn't keep.
-function makeSim(p, i, o, opponentGameid, date, round, withPositions = false) {
+function makeSim(p, i, o, opponentGameid, date, round, withPositions = false, withPaths = false) {
   const engine = new Engine(engineParams(o, opponentGameid, date));
   const full = p.replay.events.find(e => e.type === 'full');
   const s = {
@@ -195,6 +242,7 @@ function makeSim(p, i, o, opponentGameid, date, round, withPositions = false) {
   };
   s.startBoard = s.board;
   if (withPositions) capturePositions(s);
+  if (withPaths) capturePaths(s);
   for (const ev of p.replay.events) (s.buckets[ev.frame] = s.buckets[ev.frame] || []).push(ev);
   const speed = o.garbagespeed;
 
@@ -245,6 +293,7 @@ function makeSim(p, i, o, opponentGameid, date, round, withPositions = false) {
       boardBefore: s.board, boardAfter: pre.boardAfter,
       pendingBefore: pre.pendingBefore, opp: pre.opp
     });
+    if (s.donePath) { s.records[s.records.length - 1].path = s.donePath; s.donePath = null; }
     s.board = pre.boardAfter;
     s.tanks.push(s.lockTanks);
     s.lockTanks = [];
@@ -261,13 +310,14 @@ const storedTotals = st => ({
 
 // Replays round r (0-based) and returns the timeline plus everything needed to check it against the replay.
 // opts.positions: also return, for each player, one position per placement (see capturePositions).
+// opts.paths: also give every record its falling piece's `path` (see capturePaths).
 function rebuildRound(json, r, opts = {}) {
   const info = readReplay(json).rounds[r];
   if (!info) throw new Error(`no round ${r + 1}`);
   const ps = playersOf(json, r);
   const date = new Date(json.ts);
   const round = r + 1;
-  const sims = ps.map((p, i) => makeSim(p, i, info.players[i].options, info.players[1 - i].gameid, date, round, !!opts.positions));
+  const sims = ps.map((p, i) => makeSim(p, i, info.players[i].options, info.players[1 - i].gameid, date, round, !!opts.positions, !!opts.paths));
   sims[0].other = sims[1];
   sims[1].other = sims[0];
 
@@ -277,6 +327,7 @@ function rebuildRound(json, r, opts = {}) {
     for (const s of sims) {
       if (s.done || f > s.frames + 1) continue;
       s.engine.tick(s.buckets[f] || []);
+      if (s.afterTick) s.afterTick();
       if (s.engine.toppedOut) s.done = true;
     }
   }

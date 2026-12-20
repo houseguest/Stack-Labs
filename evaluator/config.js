@@ -85,6 +85,18 @@
                               // among those within cutoffs.excellent of the best value, the one the model rates highest
     },
 
+    // The match review page (review.html). Not used by the eval or the grader.
+    review: {
+      // A big eval swing: player 0's win chance moves at least minChange within windowFrames. Overlapping swings are
+      // merged (the biggest change in each group is shown). Swings starting in the first grading.earlySeconds aren't
+      // marked, because the eval isn't shown to be reliable there.
+      swing: { minChange: 0.15, windowFrames: 120 },
+      // "Why the odds moved": parts that moved at least this many lines are listed; the rest are summed as small changes.
+      whyMinLines: 0.3,
+      // The default "Why" range: the current player's last this-many pieces.
+      whyPieces: 7
+    },
+
     // The strong-player move model (policy.js), fitted by fit-policy.js on the fitting side of the strong split only.
     // eval and evalFitted aren't touched by it.
     policy: {

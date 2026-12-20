@@ -34,14 +34,8 @@
 
   const sum = (list, f) => list.reduce((s, x) => s + f(x), 0);
 
-  function playerStats(tl, player, spikes, cfg) {
-    const recs = tl.placements.filter(r => r.player === player);
-    const end = T.endOf(tl, player);
-    const seconds = end.frame / 60;
-    const pieces = recs.length;
-    const attack = sum(recs, r => r.attack);
-    const garbageCleared = sum(recs, garbageRowsCleared);
-
+  // The rate formulas at the top of this file, from totals.
+  function rates(attack, pieces, garbageCleared, seconds) {
     const rate = x => (seconds > 0 ? x / seconds : 0);
     const apm = rate(attack) * 60;
     const pps = rate(pieces);
@@ -51,6 +45,18 @@
     const dsp = pps > 0 ? dss / pps : null;
     const gbe = pps > 0 ? app * dss / pps * 2 : null;
     const cheese = pps > 0 && apm > 0 ? dsp * 150 + (vs / apm - 2) * 50 + (0.6 - app) * 125 : null;
+    return { apm, pps, vs, app, dss, dsp, gbe, cheese };
+  }
+
+  function playerStats(tl, player, spikes, cfg) {
+    const recs = tl.placements.filter(r => r.player === player);
+    const end = T.endOf(tl, player);
+    const seconds = end.frame / 60;
+    const pieces = recs.length;
+    const attack = sum(recs, r => r.attack);
+    const garbageCleared = sum(recs, garbageRowsCleared);
+
+    const { apm, pps, vs, app, dss, dsp, gbe, cheese } = rates(attack, pieces, garbageCleared, seconds);
 
     const bySpin = { none: [0, 0, 0, 0, 0], full: [0, 0, 0, 0, 0], mini: [0, 0, 0, 0, 0] };
     for (const r of recs) bySpin[r.spin || 'none'][r.lines]++;
@@ -80,7 +86,27 @@
     return [0, 1].map(p => playerStats(tl, p, spikes, cfg));
   }
 
-  const api = { roundStats, garbageRowsCleared };
+  // [player 0, player 1] over a whole match (a list of timelines with the same players): totals added over the
+  // rounds, rates from the totals and the total time (each round's time is that player's own, as in roundStats).
+  function matchStats(timelines, cfg = CONFIG) {
+    const per = timelines.map(tl => roundStats(tl, cfg));
+    return [0, 1].map(p => {
+      const rs = per.map(r => r[p]);
+      const tot = k => sum(rs, x => x[k]);
+      const t = { pieces: tot('pieces'), seconds: tot('seconds'), attack: tot('attack'), sent: tot('sent'), cancelled: tot('cancelled'),
+        garbageIn: tot('garbageIn'), garbageCleared: tot('garbageCleared'), lines: tot('lines') };
+      const surge = rs.every(x => x.surgeReleases === null) ? null : rs;
+      return Object.assign({ player: p, name: timelines[0].players[p].name, rounds: timelines.length,
+        wins: timelines.filter(tl => tl.winner === p).length }, t, rates(t.attack, t.pieces, t.garbageCleared, t.seconds), {
+        allSpins: tot('allSpins'), allClears: tot('allClears'),
+        topB2b: Math.max(-1, ...rs.map(x => x.topB2b)), topCombo: Math.max(-1, ...rs.map(x => x.topCombo)),
+        maxSpike: Math.max(0, ...rs.map(x => x.maxSpike)), spikes: tot('spikes'), killSpikes: tot('killSpikes'),
+        surgeReleases: surge && sum(rs, x => x.surgeReleases || 0), surgeReleased: surge && sum(rs, x => x.surgeReleased || 0)
+      });
+    });
+  }
+
+  const api = { roundStats, matchStats, rates, garbageRowsCleared };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.StackStats = api;
 })(typeof window !== 'undefined' ? window : globalThis);

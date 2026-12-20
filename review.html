@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Match review · Stack lab</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@500;700&family=Inter:wght@400;600&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#101216;--panel:#181b21;--ink:#eef0f4;--muted:#a2a8b3;--line:#2b2f38;--cyan:#31c7ef;--pa:#2aa3cc;--pb:#e2722c}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Rubik,Inter,system-ui,sans-serif;margin:0;line-height:1.1}
+a{color:var(--cyan)}
+button,select,input,textarea{font:inherit;color:inherit}
+button,select{background:#262a33;border:1px solid var(--line);border-radius:8px;padding:6px 12px;min-height:40px;cursor:pointer}
+button:hover{background:#2e333e}
+button:disabled{opacity:.45;cursor:default}
+button[aria-pressed=true]{background:#1d3a44;border-color:var(--cyan)}
+:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+[hidden]{display:none!important}
+kbd{font:600 13px Inter,sans-serif;background:#262a33;border:1px solid var(--line);border-radius:5px;padding:1px 6px}
+.note{font-size:14px;color:var(--muted);margin:6px 0 0}
+
+header{padding:14px max(3vw,12px) 6px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between}
+header h1{font-size:clamp(22px,3.4vw,32px)}
+header .sub{color:var(--muted);font-size:14px}
+header .files{display:flex;gap:8px;flex-wrap:wrap}
+#error{margin:0 max(3vw,12px);padding:10px 14px;border:1px solid #6b2a24;background:#2a1513;border-radius:8px}
+main{padding:6px max(3vw,12px) 24px}
+.wrap{max-width:1400px;margin:0 auto}
+
+.rounds{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px}
+.rounds .label{color:var(--muted);font-size:14px;margin-right:4px}
+.rounds button{min-height:36px;padding:4px 10px;display:inline-flex;gap:6px;align-items:center}
+.dot{width:10px;height:10px;border-radius:50%;display:inline-block;background:#555;flex:none}
+.dot.a{background:var(--pa)} .dot.b{background:var(--pb)}
+.score{margin-left:auto;font-size:14px;color:var(--muted)}
+.score b{color:var(--ink)}
+
+.layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(320px,400px);gap:20px;align-items:start}
+@media (max-width:1099px){.layout{grid-template-columns:minmax(0,1fr)}}
+
+.boards{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(8px,2vw,24px)}
+.player .head{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;margin-bottom:4px}
+.player .name{font-family:Rubik,Inter,sans-serif;font-weight:700;display:flex;gap:6px;align-items:center}
+.player .badges{display:flex;gap:6px;flex-wrap:wrap;font-size:13px}
+.badge{background:#22262e;border:1px solid var(--line);border-radius:6px;padding:0 6px;color:var(--muted)}
+.badge.on{color:var(--ink);border-color:#4a5160}
+.badge.surge.on{border-color:#b98a2a;color:#ffd27a}
+.player canvas{display:block;width:100%}
+.caption{font-size:14px;min-height:1.5em;color:var(--muted);margin-top:4px}
+.caption.now{color:var(--ink)}
+
+.winbar{margin:12px 0 6px}
+.winbar .labels{display:flex;justify-content:space-between;font-size:14px}
+.winbar .bar{display:flex;height:14px;border-radius:7px;overflow:hidden;background:#22262e;margin-top:3px}
+.winbar .fa{background:var(--pa);border-right:2px solid var(--bg)} .winbar .fb{background:var(--pb)}
+.winbar.early .bar{opacity:.45}
+.winbar .early-note{font-size:13px;color:var(--muted);text-align:center}
+
+.graph{position:relative;margin-top:6px}
+.graph canvas{display:block;width:100%;height:220px;touch-action:pan-y;cursor:crosshair}
+@media (max-width:699px){.graph canvas{height:185px}}
+.tip{position:absolute;pointer-events:none;background:#0b0d10;border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:13px;white-space:nowrap;transform:translate(-50%,-100%);top:0;z-index:3}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--muted);margin-top:4px}
+.legend span{display:inline-flex;gap:5px;align-items:center}
+svg.ic{width:14px;height:14px;flex:none}
+
+.controls{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:10px;padding:8px 0;background:var(--bg)}
+.controls button{min-width:44px}
+.controls .readout{font-size:14px;color:var(--muted);margin-left:6px}
+.controls .readout b{color:var(--ink);font-weight:600}
+
+/* Phones: the playback bar stays at the bottom of the screen while you read the panels below. */
+@media (max-width:699px){
+  .layout{display:flex;flex-direction:column;gap:12px;align-items:stretch}
+  .keys-note{display:none}
+  .replay{display:contents}
+  .controls{order:99;position:sticky;bottom:0;z-index:4;border-top:1px solid var(--line);margin-top:0;padding:8px 0 calc(8px + env(safe-area-inset-bottom))}
+  .controls .readout{flex-basis:100%;margin-left:0}
+}
+
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+.tabs button{min-height:36px;padding:4px 10px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.card h2{font-size:18px;margin-bottom:8px}
+.card h3{font-size:15px;margin:14px 0 6px}
+.card p{margin:0 0 10px}
+.card ul{margin:0 0 10px;padding-left:20px}
+.seg{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.seg button{min-height:34px;padding:3px 10px;font-size:14px}
+.why-head{font-weight:600;margin-bottom:6px}
+.why-list{list-style:none;padding:0;margin:0 0 8px;display:grid;gap:8px}
+.why-list li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 8px;font-size:14px}
+.why-list .amt{grid-column:2;color:var(--muted);font-size:13px}
+.terms{display:grid;gap:6px;font-size:14px}
+.term{display:grid;grid-template-columns:minmax(0,9.5em) minmax(0,1fr) auto;gap:8px;align-items:center}
+.term .tbar{position:relative;height:10px;background:#22262e;border-radius:5px}
+.term .tbar i{position:absolute;top:0;bottom:0;border-radius:5px}
+.term .tbar::after{content:"";position:absolute;left:50%;top:-2px;bottom:-2px;width:1px;background:#555}
+.term .tv{color:var(--muted);font-size:13px;white-space:nowrap}
+.moments{list-style:none;padding:0;margin:0;display:grid;gap:4px;max-height:60vh;overflow:auto}
+.moments button{width:100%;display:grid;grid-template-columns:3.6em 18px minmax(0,1fr);gap:6px;align-items:center;text-align:left;font-size:14px;min-height:38px;padding:4px 8px}
+.moments button.here{border-color:var(--cyan)}
+.moments .tm{color:var(--muted);font-variant-numeric:tabular-nums}
+table.stats{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
+table.stats th,table.stats td{padding:4px 6px;border-bottom:1px solid var(--line);text-align:right}
+table.stats th:first-child,table.stats td:first-child{text-align:left;color:var(--muted);font-weight:400}
+table.stats thead th{color:var(--ink);font-weight:600}
+textarea{width:100%;min-height:70px;background:#0d0f13;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:14px}
+.marks{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:8px 0}
+.marks button{font-size:14px}
+.notes-list{list-style:none;padding:0;margin:8px 0 0;display:grid;gap:6px}
+.notes-list li{border:1px solid var(--line);border-radius:8px;padding:6px 8px;font-size:14px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;align-items:center}
+.notes-list .meta{color:var(--muted);font-size:13px}
+.notes-list .txt{grid-column:1 / -1;white-space:pre-wrap}
+.notes-list button{min-height:32px;padding:2px 8px;font-size:13px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+.drop{position:fixed;inset:0;background:rgba(16,18,22,.85);display:grid;place-items:center;font-size:22px;z-index:10;border:3px dashed var(--cyan)}
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <h1 id="title">Match review</h1>
+    <div class="sub"><a href="index.html">← Stack lab</a> · <span id="file-info">Loading…</span></div>
+  </div>
+  <div class="files">
+    <button type="button" id="open-btn">Open review file</button>
+    <button type="button" id="demo-btn">Demo match</button>
+    <input type="file" id="file-input" accept=".json,.ttrm" hidden>
+  </div>
+</header>
+<div id="error" role="alert" hidden></div>
+
+<main><div class="wrap">
+  <div class="rounds" id="rounds"></div>
+
+  <div class="layout">
+    <section class="replay" aria-label="Replay">
+      <div class="boards">
+        <div class="player" id="p0">
+          <div class="head"><span class="name"><span class="dot a"></span><span class="nm"></span></span><span class="badges"></span></div>
+          <canvas aria-label="Player A's board"></canvas>
+          <div class="caption"></div>
+        </div>
+        <div class="player" id="p1">
+          <div class="head"><span class="name"><span class="dot b"></span><span class="nm"></span></span><span class="badges"></span></div>
+          <canvas aria-label="Player B's board"></canvas>
+          <div class="caption"></div>
+        </div>
+      </div>
+      <p class="note">Garbage meter (left of each board): red = can enter now, orange = still on its way. Outline below the falling piece = where it would land.</p>
+
+      <div class="winbar" id="winbar">
+        <div class="labels"><span id="win-a"></span><span id="win-b"></span></div>
+        <div class="bar"><div class="fa" id="fa"></div><div class="fb" id="fb"></div></div>
+        <div class="early-note" id="early-note" hidden>First 20 s: the win chance isn't shown to be reliable here.</div>
+      </div>
+
+      <div class="graph" id="graph">
+        <canvas id="graph-cv" aria-label="Win chance over the round, with key moments above it. Click to jump; in Range mode or with Shift, drag to pick a range."></canvas>
+        <div class="tip" id="tip" hidden></div>
+      </div>
+      <div class="legend" id="legend"></div>
+
+      <div class="controls" role="group" aria-label="Playback">
+        <button type="button" id="b-start" title="Round start (Home)" aria-label="Round start">⏮</button>
+        <button type="button" id="b-prev" title="Previous piece (←)" aria-label="Previous piece">◀</button>
+        <button type="button" id="b-play" title="Play / pause (Space)" aria-label="Play">▶</button>
+        <button type="button" id="b-next" title="Next piece (→)" aria-label="Next piece">▶|</button>
+        <button type="button" id="b-end" title="Round end (End)" aria-label="Round end">⏭</button>
+        <select id="speed" aria-label="Speed" title="Speed">
+          <option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option>
+        </select>
+        <span class="readout" id="readout" aria-live="polite"></span>
+      </div>
+      <p class="note keys-note">Keys: <kbd>Space</kbd> play/pause · <kbd>←</kbd> <kbd>→</kbd> one piece · <kbd>↑</kbd> <kbd>↓</kbd> previous/next key moment · <kbd>Home</kbd> <kbd>End</kbd> round start/end · <kbd>[</kbd> <kbd>]</kbd> previous/next round · <kbd>1</kbd>–<kbd>4</kbd> mark a note (good, bad, eval wrong, eval right).</p>
+    </section>
+
+    <aside aria-label="Details">
+      <div class="tabs" role="tablist">
+        <button type="button" role="tab" data-tab="why" aria-pressed="true">Why</button>
+        <button type="button" role="tab" data-tab="moments" aria-pressed="false">Moments</button>
+        <button type="button" role="tab" data-tab="stats" aria-pressed="false">Stats</button>
+        <button type="button" role="tab" data-tab="notes" aria-pressed="false">Notes</button>
+        <button type="button" role="tab" data-tab="about" aria-pressed="false">About</button>
+      </div>
+
+      <div class="card" data-panel="why">
+        <h2>Why the odds moved</h2>
+        <div class="seg" role="group" aria-label="Compare over">
+          <button type="button" data-why="last" aria-pressed="false">Last piece</button>
+          <button type="button" data-why="seven" aria-pressed="true">That player's last 7</button>
+          <button type="button" data-why="range" aria-pressed="false">Range</button>
+        </div>
+        <p class="note" id="why-hint" hidden>Drag across the graph to pick a range. (Shift-drag works in any mode.)</p>
+        <div id="why-body"></div>
+        <h3>Where things stand now</h3>
+        <div class="terms" id="terms"></div>
+        <p class="note">Values are in lines of garbage; every 10 lines ahead triples the odds.</p>
+      </div>
+
+      <div class="card" data-panel="moments" hidden>
+        <h2>Key moments</h2>
+        <ul class="moments" id="moments"></ul>
+        <p class="note">Big swings: the win chance moved 15 points or more within 2 s. None are marked in the first 20 s.</p>
+      </div>
+
+      <div class="card" data-panel="stats" hidden>
+        <div class="seg" role="group" aria-label="Stats for">
+          <button type="button" data-stats="round" aria-pressed="true">This round</button>
+          <button type="button" data-stats="match" aria-pressed="false">Whole match</button>
+        </div>
+        <h2 id="stats-title">Round stats</h2>
+        <table class="stats" id="stats-table"></table>
+        <p class="note" id="stats-note"></p>
+      </div>
+
+      <div class="card" data-panel="notes" hidden>
+        <h2>My notes</h2>
+        <div class="seg" role="group" aria-label="Note on">
+          <button type="button" data-scope="move" aria-pressed="true" id="scope-move">This move</button>
+          <button type="button" data-scope="range" aria-pressed="false" id="scope-range">Selected range</button>
+        </div>
+        <div class="note" id="note-target"></div>
+        <div class="marks" role="group" aria-label="Mark">
+          <button type="button" data-mark="good" aria-pressed="false">Good <kbd>1</kbd></button>
+          <button type="button" data-mark="bad" aria-pressed="false">Bad <kbd>2</kbd></button>
+          <button type="button" data-mark="evalWrong" aria-pressed="false">Eval is wrong here <kbd>3</kbd></button>
+          <button type="button" data-mark="evalRight" aria-pressed="false">Eval is right here <kbd>4</kbd></button>
+        </div>
+        <textarea id="note-text" placeholder="Optional: what you think happened" aria-label="Note text"></textarea>
+        <div class="row">
+          <button type="button" id="note-save">Save text</button>
+          <button type="button" id="note-delete">Delete note</button>
+          <span class="note" id="note-status" aria-live="polite"></span>
+        </div>
+        <h3 id="notes-count">All notes for this match</h3>
+        <ul class="notes-list" id="notes-list"></ul>
+        <div class="row">
+          <button type="button" id="notes-export">Export notes</button>
+          <button type="button" id="notes-import">Import notes</button>
+          <input type="file" id="notes-file" accept=".json" hidden>
+        </div>
+        <p class="note">Notes are saved in this browser only. Export them to keep a copy or move them to another device, then Import there.</p>
+      </div>
+
+      <div class="card" data-panel="about" hidden>
+        <h2>About the win chance</h2>
+        <p><b>What it is.</b> The win chance comes from the eval: a score in lines of garbage that adds up, for each player, the room left on the board (stack height plus incoming garbage), rows with covered holes, B2B, surge charge, combo, open wells, a ready T-spin double or quad, attack over the last 10 s, and attack sent this round. Every 10 lines ahead triples the odds. The weights were fitted on 164 rounds of Tetra League replays (<span id="eval-name"></span>). It doesn't know who is the better player and it doesn't look ahead.</p>
+        <p><b>The first 20 s.</b> It isn't shown to be reliable in the first 20 s of a round, so that part of the graph is shaded.</p>
+        <p><b>How it did on matches it was never fitted on.</b> Scores are log loss: lower is better, and always saying 50% scores 0.693. Ranges are 95% intervals.</p>
+        <ul>
+          <li><b>What passed:</b> on the final held-out test (92 rounds), it beat the older hand-set eval, a net-garbage count and always saying 50% on the main score (0.627 against 0.748, 0.695 and 0.693), and every one of those three differences had its whole interval below 0, so none of them is likely luck.</li>
+          <li><b>What failed:</b> it missed the early check. In the first 20 s it scored 0.717, and the check required it to be clearly no worse than 50% there (the top of the interval of the difference had to be under +0.03; it was +0.051). By the rule set before the test, that makes the final test a fail.</li>
+          <li><b>Top-player test (53 rounds): inconclusive.</b> Better on average than all three (0.648) and fine in the first 20 s, but with so few matches the margin over net garbage and over 50% could be zero.</li>
+          <li><b>When to trust it.</b> In the final test the player it favoured won 90% of rounds when asked 3 s before the end, but only 42% when asked a quarter of the way in. When it said 60–70%, the favoured player won 58% of the time.</li>
+        </ul>
+        <p><b>No move grades.</b> Move grading (Best to Blunder) was built and tested in two blind reviews. For both versions, the move the grader suggested was judged better than or equal to the move played only 10 times out of 20, so grades are left out of this page.</p>
+      </div>
+    </aside>
+  </div>
+</div></main>
+
+<div class="drop" id="drop" hidden>Drop a review file to open it</div>
+
+<script src="engine.js"></script>
+<script src="draw.js"></script>
+<script src="evaluator/timeline.js"></script>
+<script src="evaluator/config.js"></script>
+<script src="evaluator/labels.js"></script>
+<script src="evaluator/stats.js"></script>
+<script src="evaluator/eval.js"></script>
+<script src="evaluator/review-data.js"></script>
+<script src="evaluator/explain.js"></script>
+<script src="review-demo.js"></script>
+<script src="review.js"></script>
+</body>
+</html>
