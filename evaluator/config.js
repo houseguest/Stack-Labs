@@ -64,8 +64,9 @@
     // The M7 fit: candidate 3, evalFitted's features refitted on the M7 learning side only
     // (3,857 rounds), plus speed (pieces in the last 10 s, pieces per second so far = pieces / max(s, 10)) and a
     // confidence factor (x exp(-a) at the start rising to x1 at fullAtSeconds; up to x exp(b) as the player in more
-    // danger nears topping out). It passed every success rule in cross-validation. Frozen: not the default (evalFitted
-    // still is), and not refitted after the eval test.
+    // danger nears topping out). It passed every success rule in cross-validation and its one-time eval test
+    // (SS to X+ only). The default eval since then (eval.js DEFAULT); the move
+    // grader still uses evalFitted. Frozen: the eval test is used up, so these weights are never refitted.
     evalM7: {
       linesFor3to1: 10,
       space: { rows: 20, dangerRows: 6, dangerExtra: 0.5224, perRow: 0.05666 },

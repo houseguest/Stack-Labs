@@ -359,21 +359,33 @@ test('evalRound: a start point plus one per placement, with no round result in i
   }
 });
 
-// ---- M6: the fitted weights are the default for evalRound and print-round; M3 is an option ----
+// ---- M7: M7's weights are the default for evalRound and the CLIs; the M6 fit and M3 stay options; the grader keeps M6 ----
 
-test('evalRound, eval-round.js and print-round default to the fitted weights; --m3 / withWeights give M3', () => {
-  const fitted = E.evalRound(stacklab);
-  assert.deepStrictEqual(fitted.config, CONFIG.evalFitted);
+test('evalRound, eval-round.js and print-round default to M7; --fitted / --m3 / withWeights give the M6 fit and M3', () => {
+  const def = E.evalRound(stacklab);
+  assert.deepStrictEqual(def.config, CONFIG.evalM7);
+  assert.strictEqual(E.DEFAULT, E.M7);
+  assert.strictEqual(E.withWeights(CONFIG).eval, CONFIG.evalM7);
+  assert.deepStrictEqual(E.evalRound(stacklab, E.withWeights(CONFIG, 'fitted')).config, CONFIG.evalFitted);
+  assert.strictEqual(E.FITTED.eval, CONFIG.evalFitted);
   assert.deepStrictEqual(E.evalRound(stacklab, E.withWeights(CONFIG, 'm3')).config, CONFIG.eval);
   assert.deepStrictEqual(E.evalRound(stacklab, CONFIG).config, CONFIG.eval);
   const i = stacklab.placements.findIndex(r => r.player === 0 && r.n === 33);
-  assert.deepStrictEqual(fitted.points[i + 1].p, E.evaluate(E.positionAfter(stacklab, i), E.FITTED).p);
-  const def = formatRound(stacklab, CONFIG, { all: true });
-  assert.ok(def.includes('M6 fitted weights; not shown reliable in the first 20 s'), def);
+  assert.deepStrictEqual(def.points[i + 1].p, E.evaluate(E.positionAfter(stacklab, i), E.M7).p);
+  // M7 points carry the confidence factor; M6 and M3 points don't.
+  assert.ok(def.points.every(pt => pt.confidence > 0 && 'speed' in pt.terms.tempo));
+  assert.ok(E.evalRound(stacklab, E.FITTED).points.every(pt => !('confidence' in pt) && !('speed' in pt.terms.tempo)));
+  const out = formatRound(stacklab, CONFIG, { all: true });
+  assert.ok(out.includes('(M7 weights; tested on SS to X+ only)'), out);
+  assert.ok(formatRound(stacklab, CONFIG, { all: true, fitted: true }).includes('M6 fitted weights; not shown reliable in the first 20 s'));
   assert.ok(formatRound(stacklab, CONFIG, { all: true, m3: true }).includes("(M3's weights)"));
-  assert.notStrictEqual(def, formatRound(stacklab, CONFIG, { all: true, m3: true }));
+  assert.notStrictEqual(out, formatRound(stacklab, CONFIG, { all: true, fitted: true }));
   assert.throws(() => E.withWeights(CONFIG, 'other'));
-  assertNoNaN(fitted);
+  assertNoNaN(def);
+});
+
+test('the move grader keeps the M6 fit (evalFitted), whatever the default is', () => {
+  assert.strictEqual(require('../evaluator/grade.js').EVAL_CFG.eval, CONFIG.evalFitted);
 });
 
 test("evaluate() uses the weights it's given: check-eval.js passes CONFIG and keeps reporting M3", () => {

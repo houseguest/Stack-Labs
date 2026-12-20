@@ -27,10 +27,11 @@
 
    evaluate(position) -> { p: [p0, p1], lines, terms: { health, threat, tempo, pressure }, players: [features, features] }
      each term is { total, ...parts }, player 0's side in lines; the parts add up to total, the totals to lines.
-   evalRound(tl, cfg = FITTED) -> { version, source, round, players, config, points }: the start position, then one point per
-     placement. The format is in docs/eval.md Its default weights are the M6 fit (config.js
-     evalFitted, docs/eval.md); pass withWeights(CONFIG, 'm3') or CONFIG for M3's. The fit isn't shown
-     to be reliable in the first 20 s of a round (M6 final test). */
+   evalRound(tl, cfg = DEFAULT) -> { version, source, round, players, config, points }: the start position, then one point per
+     placement. With a confidence factor (M7) each point also has
+     `confidence`, the factor already applied to every part. Its default weights are M7's (config.js evalM7, passed its
+     one-time eval test; tested on SS to X+ only). withWeights(CONFIG, 'fitted')
+     gives the M6 fit (evalFitted, still used by the move grader), withWeights(CONFIG, 'm3') or CONFIG gives M3's. */
 (function (root) {
   'use strict';
   const T = root.StackTimeline || require('./timeline.js');
@@ -324,31 +325,38 @@
     return build(tl, upto, frame, cfg);
   }
 
-  // A config whose eval weights are the M6 fit (which = 'fitted', the default for evalRound and the CLIs) or M3's
-  // ('m3'). evaluate() itself uses cfg.eval as given, so check-eval.js, which passes CONFIG, keeps reporting M3.
-  // A config without evalFitted (a hand-made one) keeps its own eval weights.
-  function withWeights(cfg, which = 'fitted') {
-    if (which !== 'fitted' && which !== 'm3') throw new Error("weights must be 'fitted' or 'm3'");
-    return which === 'fitted' && cfg.evalFitted ? Object.assign({}, cfg, { eval: cfg.evalFitted }) : cfg;
+  // A config whose eval weights are M7's (which = 'm7', the default for evalRound, the CLIs and the review page), the
+  // M6 fit ('fitted', which the move grader uses) or M3's ('m3'). evaluate() itself uses cfg.eval as given, so
+  // check-eval.js, which passes CONFIG, keeps reporting M3. A config without that block (a hand-made one) keeps its
+  // own eval weights.
+  const BLOCKS = { m7: 'evalM7', fitted: 'evalFitted', m3: null };
+  function withWeights(cfg, which = 'm7') {
+    if (!(which in BLOCKS)) throw new Error("weights must be 'm7', 'fitted' or 'm3'");
+    const block = BLOCKS[which] && cfg[BLOCKS[which]];
+    return block ? Object.assign({}, cfg, { eval: block }) : cfg;
   }
-  const FITTED = withWeights(CONFIG);
+  const FITTED = withWeights(CONFIG, 'fitted');
+  const M7 = withWeights(CONFIG, 'm7');
+  const DEFAULT = M7;
 
-  function evalRound(tl, cfg = FITTED) {
+  function evalRound(tl, cfg = DEFAULT) {
     const points = [];
     for (let i = -1; i < tl.placements.length; i++) {
       const r = i >= 0 ? tl.placements[i] : null;
       const pos = positionAfter(tl, i, cfg);
       const e = evaluate(pos, cfg);
-      points.push({
+      const point = {
         i: r ? i : null, player: r ? r.player : null, n: r ? r.n : null, frame: pos.frame, t: r ? r.t : 0,
         p: e.p, lines: e.lines, terms: e.terms, players: e.players
-      });
+      };
+      if (e.confidence !== undefined) point.confidence = e.confidence;
+      points.push(point);
     }
     return { version: 1, source: tl.source, round: tl.round, players: tl.players.map(p => p.name), config: cfg.eval, points };
   }
 
   const api = {
-    TERMS, evaluate, features, valuesFromRaw, confidenceFactor, combine, earlyFactor, winChance, positionAfter, positionAtFrame, evalRound, withWeights, FITTED, queueAfter,
+    TERMS, evaluate, features, valuesFromRaw, confidenceFactor, combine, earlyFactor, winChance, positionAfter, positionAtFrame, evalRound, withWeights, FITTED, M7, DEFAULT, queueAfter,
     columnHeights, dirtyRows, bumpiness, wellRows, quadWell, tsdSlot, readyAttack
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

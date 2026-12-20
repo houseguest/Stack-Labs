@@ -78,6 +78,32 @@ test('the fixture: the browser gives exactly make-review.js\'s file, in slices, 
   assert.strictEqual(m.rounds.length, 1);
 });
 
+test("the page's eval (M7 by default), key moments and Why explanations are exactly Node's", async () => {
+  const E = require('../evaluator/eval.js'), X = require('../evaluator/explain.js'), R = require('../evaluator/review-data.js');
+  const L = require('../evaluator/labels.js'), CONFIG = require('../evaluator/config.js');
+  const tlNode = R.readReviewFile(MR.makeReview(fixture).file).rounds[0];
+  const tlPage = win.StackReviewData.readReviewFile((await browserReview(fixture)).out.file).rounds[0];
+  const evNode = E.evalRound(tlNode), evPage = win.StackEval.evalRound(tlPage);
+  assert.deepStrictEqual(copy(evNode.config), CONFIG.evalM7);
+  assert.strictEqual(JSON.stringify(evPage), JSON.stringify(evNode), 'evalRound differs');
+  assert.strictEqual(JSON.stringify(win.StackEval.evalRound(tlPage, win.StackEval.FITTED)), JSON.stringify(E.evalRound(tlNode, E.FITTED)), 'evalFitted differs');
+  assert.strictEqual(JSON.stringify(win.StackReviewData.keyMoments(tlPage, win.StackLabels.labelRound(tlPage), evPage, win.StackEvalConfig)),
+    JSON.stringify(R.keyMoments(tlNode, L.labelRound(tlNode), evNode, CONFIG)), 'key moments differ');
+  const pts = evNode.points, ptsPage = evPage.points;
+  let items = 0;
+  for (let j = 1; j < pts.length; j++) {
+    for (const back of [1, 7, 40]) {
+      const i = Math.max(0, j - back);
+      const node = X.explainChange(pts[i], pts[j], ['A', 'B'], E.DEFAULT, tlNode.placements);
+      const page = win.StackExplain.explainChange(ptsPage[i], ptsPage[j], ['A', 'B'], win.StackEval.DEFAULT, tlPage.placements);
+      assert.strictEqual(JSON.stringify(page), JSON.stringify(node), `Why ${i}..${j} differs`);
+      items += node.items.length;
+    }
+    assert.strictEqual(JSON.stringify(win.StackExplain.termSummary(ptsPage[j])), JSON.stringify(X.termSummary(pts[j])));
+  }
+  assert.ok(items > 0);
+});
+
 const replayDir = path.join(ROOT, 'replays');
 const files = fs.existsSync(replayDir) ? fs.readdirSync(replayDir).filter(f => f.endsWith('.ttrm')) : [];
 if (!files.length) console.log('skipped: no replays/ folder (browser against make-review.js on every replay)');

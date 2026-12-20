@@ -164,6 +164,44 @@ test('explainChange: names the parts that moved, in words, with the right side a
   assert.deepStrictEqual(X.termSummary(b).map(t => t.label), ['Room and board shape', 'Attack ready', 'Recent output', 'Attack sent']);
 });
 
+test('explainChange with M7: speed and the confidence factor are explained, and every window still adds up', () => {
+  const X = require('../evaluator/explain.js'), E = require('../evaluator/eval.js');
+  const lowMin = Object.assign({}, E.M7, { review: Object.assign({}, CONFIG.review, { whyMinLines: 0 }) });
+  const seen = { speed: 0, confidence: 0, early: 0, danger: 0 };
+  for (const [cfg, ev] of [[E.M7, E.evalRound(tl)], [E.FITTED, E.evalRound(tl, E.FITTED)]]) {
+    const pts = ev.points;
+    for (let j = 1; j < pts.length; j++) {
+      for (const back of [1, 7, 40]) {
+        const a = pts[Math.max(0, j - back)], b = pts[j];
+        for (const c of [cfg, Object.assign({}, cfg, { review: lowMin.review })]) {
+          const ex = X.explainChange(a, b, ['A', 'B'], c, tl.placements);
+          const sum = ex.items.reduce((s, it) => s + it.lines, 0) + ex.small;
+          assert.ok(Math.abs(sum - ex.dLines) < 1e-9, `window ${j - back}..${j}: ${sum} vs ${ex.dLines}`);
+          for (const it of ex.items) {
+            assert.ok(typeof it.text === 'string' && it.text.length > 0 && !it.text.includes('undefined') && !it.text.includes('NaN'), it.text);
+            assert.strictEqual(it.favours, it.lines > 0 ? 0 : 1);
+            if (it.part === 'speed') { seen.speed++; assert.match(it.text, /speed: /); }
+            if (it.part === 'confidence') {
+              seen.confidence++;
+              assert.strictEqual(cfg, E.M7, 'no confidence item without a confidence factor');
+              assert.match(it.text, /^The eval is (surer|less sure) of [AB]'s lead \(×\d\.\d\d → ×\d\.\d\d\)/);
+              assert.match(it.short, /^Eval (surer|less sure) ×\d\.\d\d → ×\d\.\d\d/);
+              if (/early in a round/.test(it.text)) seen.early++;
+              if (/topping out/.test(it.text)) seen.danger++;
+            }
+          }
+        }
+      }
+    }
+  }
+  assert.ok(seen.speed > 0 && seen.confidence > 0 && seen.early > 0 && seen.danger > 0, JSON.stringify(seen));
+  // With M7 the tempo bar includes speed, and says so.
+  assert.strictEqual(X.termSummary(E.evalRound(tl).points[5])[2].label, 'Output and speed');
+  // Without a confidence factor, the items are the plain differences, as before.
+  const f = E.evalRound(tl, E.FITTED).points, ex = X.explainChange(f[3], f[10], ['A', 'B'], E.FITTED);
+  for (const it of ex.items) assert.strictEqual(it.lines, f[10].terms[it.term][it.part] - f[3].terms[it.term][it.part]);
+});
+
 test("a hold from an empty hold: the spawn entry has the queue before it, one piece behind the record's", () => {
   const m = R.readReviewFile(copy(MR.makeReview(fixture).file));
   const firstHolds = [0, 1].map(p => m.rounds[0].placements.find(r => r.player === p && r.path.some((e, k) => k > 0 && e.length === 7)));

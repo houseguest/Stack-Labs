@@ -16,10 +16,10 @@
   const ANON = ['Player A', 'Player B'];
   const HIDE_KEY = 'stacklab.review.hideNames';
 
-  const EARLY_MS = CONFIG.grading.earlySeconds * 1000; // the eval isn't shown reliable before this
+  const EARLY_MS = CONFIG.grading.earlySeconds * 1000; // the eval is least sure before this (no better than 50% for X+)
   const WHY_PIECES = CONFIG.review.whyPieces;
-  const EVAL_NAME = 'M6 fitted';
-  const EVAL_VERSION = RD.evalVersion(CONFIG.evalFitted);
+  const EVAL_NAME = 'M7';                              // the default eval (eval.js DEFAULT, config.js evalM7)
+  const EVAL_VERSION = RD.evalVersion(CONFIG.evalM7);
   const COL = ['#2aa3cc', '#e2722c'];                  // player A, player B: site.css --pa / --pb (validated pair on the dark background)
   const INK = '#e8eaee', MUTED = '#9aa1ac', FAINT = '#6c7380', WELL = '#0b0c0f', BG = '#0f1115';
   const WHY_SHOWN = 3;                                 // reasons shown before "Show all"
@@ -375,7 +375,7 @@
     const ex = gx(Math.min(EARLY_MS, R.endT));
     ctx.fillStyle = 'rgba(15,17,21,0.62)'; ctx.fillRect(x0, y0, ex - x0, y1 - y0);
     ctx.fillStyle = MUTED; ctx.font = '500 11px Inter, sans-serif'; ctx.textBaseline = 'top';
-    if (ex - x0 > 104) ctx.fillText('first 20 s · unreliable', x0 + 6, y0 + 5);
+    if (ex - x0 > 104) ctx.fillText('first 20 s · least sure', x0 + 6, y0 + 5);
     else if (ex - x0 > 30) ctx.fillText('20 s', x0 + 4, y0 + 5);
 
     ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.lineJoin = 'round';
@@ -566,7 +566,8 @@
 
   // A few words for what changed on one player's board for one eval part, or null if nothing did.
   // released: surge lines that player released inside the window (the charge can rise and be spent between the points).
-  function shortChange(part, x, y, released) {
+  // early: the window ends in the first 10 s, where speed is pieces / 10 (eval.js), so pieces are shown instead.
+  function shortChange(part, x, y, released, early) {
     const arrow = (u, v) => `${u} → ${v}`;
     switch (part) {
       case 'space':
@@ -591,16 +592,23 @@
         return y.ready ? `${y.ready === 'tsd' ? 'TSD' : 'Quad'} ready` : `${x.ready === 'tsd' ? 'TSD' : 'Quad'} gone`;
       case 'pace': return x.recentOutput === y.recentOutput ? null : `Last 10 s ${arrow(x.recentOutput, y.recentOutput)}`;
       case 'netGarbage': return x.attack === y.attack ? null : `Attack ${arrow(x.attack, y.attack)}`;
+      case 'speed': {
+        if (early) return (x.pieces || 0) === (y.pieces || 0) ? null : `Pieces ${arrow(x.pieces || 0, y.pieces || 0)}`;
+        const u = (x.pps || 0).toFixed(1), v = (y.pps || 0).toFixed(1);
+        if (u !== v) return `Speed ${arrow(u, v)}/s`;
+        return x.recentPieces === y.recentPieces ? null : `Last 10 s ${arrow(x.recentPieces, y.recentPieces)} pieces`;
+      }
       default: return null;
     }
   }
 
   function whyRow(it, a, b, released) {
     const bits = [0, 1].map(p => {
-      const t = shortChange(it.part, a.players[p], b.players[p], released[p]);
+      const t = shortChange(it.part, a.players[p], b.players[p], released[p], b.frame < 600);
       return t ? `<span class="chip ${p ? 'b' : 'a'}"></span>${escapeHtml(t)}` : null;
     }).filter(Boolean);
-    const text = bits.length ? bits.join('<span class="sep">·</span>') : escapeHtml(it.label);
+    // The confidence item has no per-player change: its own few words (explain.js).
+    const text = it.short ? escapeHtml(it.short) : bits.length ? bits.join('<span class="sep">·</span>') : escapeHtml(it.label);
     return `<li title="${escapeHtml(it.text)}"><span class="r">${text}</span><span class="amt ${it.favours ? 'b' : 'a'}">${signed(Math.abs(it.lines))}</span></li>`;
   }
 
@@ -611,7 +619,7 @@
     const body = $('why-body');
     if (w.none) { body.innerHTML = `<p class="empty-note">${escapeHtml(w.none)}</p>`; return; }
     const ps = state.round.tl.placements;
-    const ex = X.explainChange(w.a, w.b, names, E.FITTED, ps);
+    const ex = X.explainChange(w.a, w.b, names, E.DEFAULT, ps);
     // Surge each player released between the two points.
     const released = [0, 0];
     for (let k = (w.a.i == null ? 0 : w.a.i + 1); k <= (w.b.i == null ? -1 : w.b.i); k++) released[ps[k].player] += ps[k].surgeReleased || 0;
@@ -619,7 +627,7 @@
     const dA = Math.round(100 * w.b.p[0]) - Math.round(100 * w.a.p[0]);
     const g = dA >= 0 ? 0 : 1;                     // who gained; shown from their side
     const from = g ? 1 - w.a.p[0] : w.a.p[0], to = g ? 1 - w.b.p[0] : w.b.p[0];
-    const early = w.startT < EARLY_MS ? '<span class="early-tag" title="The eval isn\'t shown to be reliable in the first 20 s">first 20 s</span>' : '';
+    const early = w.startT < EARLY_MS ? '<span class="early-tag" title="The eval is least sure in the first 20 s; for X+ players it was no better than 50% there">first 20 s</span>' : '';
     let html = `<div class="why-top"><div class="why-ctx">${escapeHtml(w.desc)}${early}</div><div class="why-total">` +
       (dA === 0 ? `<span class="big">±0</span><span class="from">${pct(w.b.p[0])} ${escapeHtml(names[0])}</span>`
         : `<span class="big ${g ? 'b' : 'a'}">+${Math.abs(dA)}</span><span class="from">${escapeHtml(names[g])} ${pct(from)} → ${pct(to)}</span>`) +

@@ -73,26 +73,31 @@ td:first-child { white-space: nowrap; }
       <li>B2B, surge charge, combo, open wells</li>
       <li>a ready T-spin double or quad</li>
       <li>attack in the last 10 s, and attack sent this round</li>
+      <li>speed: pieces in the last 10 s, and pieces per second so far</li>
     </ul>
-    <p style="margin-top:10px">The weights (M6) were fitted on 164 rounds of Tetra League replays. It doesn't know who the better player is, and it doesn't look ahead.</p>
+    <p style="margin-top:10px">Then one confidence factor scales the whole lead. Early in a round the eval holds back (a lead counts ×0.78 at the start, in full from 20 s). When either player is close to topping out, it gets surer (up to ×1.65). Why shows it as its own line, so the lines still add up.</p>
+    <p>The weights (M7) were fitted on 3,857 rounds of Tetra League replays, mostly SS to X+. It doesn't know who the better player is, and it doesn't look ahead.</p>
     <h3>Right now</h3>
-    <p>The four bars group those parts: room and board shape, attack ready, recent output, attack sent. Each bar leans toward the player it helps, in lines.</p>
+    <p>The four bars group those parts: room and board shape, attack ready, output and speed, attack sent. Each bar leans toward the player it helps, in lines.</p>
   </section>
 
   <section id="tests">
     <h2>How it was tested</h2>
-    <p>On Season 2 Tetra League games from one week, mostly A to S rank, never used for fitting. Not tested on lower ranks: expect it to be less accurate the further a match is from A–S.</p>
+    <p>Once, on 955 rounds of Season 2 Tetra League (99 matches, 92 players, one week), ranked <b>SS to X+</b>. None of those players were used for fitting. <b>It isn't proven for lower ranks</b>: it was only tested on SS to X+, so expect it to be less accurate the further a match is from there.</p>
     <p>Scores are log loss: lower is better, and always saying 50% scores 0.693. Ranges are 95% intervals.</p>
     <div class="verdict">
-      <div><span class="tag pass">Passed</span><b>Main score, final test (92 rounds)</b>0.627, against 0.748 for the older hand-set eval, 0.695 for a net-garbage count and 0.693 for always 50%. Every difference had its whole interval below 0.</div>
-      <div><span class="tag fail">Failed</span><b>Early check: the first 20 s</b>It scored 0.717 there. It had to be clearly no worse than 50% (top of the interval under +0.03); it was +0.051. By the rule set before the test, the final test is a fail. That's why the first 20 s are shaded.</div>
-      <div><span class="tag unk">Inconclusive</span><b>Top players (53 rounds)</b>0.648 on average, better than all three and fine in the first 20 s, but with so few matches the margin over net garbage and over 50% could be zero.</div>
+      <div><span class="tag pass">Passed</span><b>Main score</b>0.615, against 0.627 for the previous fitted eval (M6), 0.776 for the hand-set eval, 0.660 for a net-garbage count and 0.693 for always 50%. Every difference had its whole interval below 0.</div>
+      <div><span class="tag pass">Passed</span><b>Early check: the first 20 s</b>0.667, better than always 50% (the difference was −0.026, interval −0.045 to −0.007; it had to stay under +0.01).</div>
+      <div><span class="tag pass">Passed</span><b>Close to topping out</b>When either player had 6 rows of room or less: 0.545, against 0.559 for M6.</div>
+      <div><span class="tag unk">Weak spot</span><b>X+ players, first 20 s</b>No better than always 50% (+0.003, interval −0.026 to +0.031). At the top rank, the opening seconds tell it nothing yet.</div>
+      <div><span class="tag unk">Weak spot</span><b>The last 3 s</b>0.344, the same as M6. The hand-set eval was sharper right at the end (0.311).</div>
     </div>
+    <p>The previous eval (M6) failed its early check in an earlier test, and that test can't be reused. This one was set up the same way, with the rules written before it ran.</p>
     <h3>When to trust it</h3>
     <ul>
-      <li>3 s before the end, the player it favoured won 90% of rounds.</li>
-      <li>A quarter of the way in, only 42%.</li>
-      <li>When it said 60–70%, the favoured player won 58%.</li>
+      <li>When it said 60–70%, the favoured player won 64%; at 70–80%, 73%; at 80–90%, 83%.</li>
+      <li>It gets better as a round goes on: 0.689 in the first 10 s, 0.526 from 40 s on.</li>
+      <li>Over a whole round, the player it favoured won 64% of the time.</li>
     </ul>
   </section>
 
@@ -106,7 +111,7 @@ td:first-child { white-space: nowrap; }
     <ul>
       <li><span class="sw" style="background:var(--pa)"></span><span class="sw" style="background:var(--pb)"></span>Each player keeps one colour: name, eval bar, graph and stats.</li>
       <li>The eval bar and the graph split 100% between the two players. The line is the first player's chance.</li>
-      <li>Shaded: the first 20 s, where the eval failed its check.</li>
+      <li>Shaded: the first 20 s, where the eval is least sure (for X+ players, no better than 50%).</li>
       <li>Garbage meter, left of each board: red can enter now, orange is still on its way.</li>
       <li>Outline under the falling piece: where it would land. White outline when paused: the piece that just locked.</li>
       <li>Key moments: spikes, kill-spikes, surge releases, All Clears, round ends, and swings (the win chance moving 15 points within 2 s; none marked in the first 20 s).</li>
