@@ -80,18 +80,40 @@
     return tl;
   }
 
+  // A falling-piece path as ttrm.js records it (format at the top of evaluator/adapters/ttrm.js), with x and y in a
+  // range that keeps the page's ghost drop short. Review files can come from anyone.
+  function validPath(path) {
+    if (!Array.isArray(path) || !path.length) return false;
+    let piece = null;
+    return path.every(e => {
+      if (!Array.isArray(e) || (e.length !== 4 && e.length !== 7) || !e.slice(0, 4).every(Number.isInteger)) return false;
+      if (e[0] < 0 || e[1] < -3 || e[1] > 10 || e[2] < -3 || e[2] > 40 || e[3] < 0 || e[3] > 3) return false;
+      if (e.length === 7) {
+        if (typeof e[4] !== 'string' || !/^[IJLOSTZ]$/.test(e[4]) || typeof e[5] !== 'string' || !/^[IJLOSTZ]?$/.test(e[5]) ||
+          typeof e[6] !== 'string' || !/^[IJLOSTZ]{0,7}$/.test(e[6])) return false;
+        piece = e[4];
+      }
+      return piece !== null;   // the first entry names the piece
+    });
+  }
+
   // The file as the page uses it: rounds unpacked and checked. Throws with a readable message.
   function readReviewFile(json) {
     if (json && json.replay && json.replay.rounds) {
       throw new Error('This is a TETR.IO replay (.ttrm). Convert it first: node evaluator/make-review.js <file.ttrm>');
     }
     if (!json || json.format !== FORMAT) throw new Error('Not a Stack lab review file.');
-    if (json.version !== VERSION) throw new Error(`Review file version ${json.version} isn't supported (this page reads version ${VERSION}).`);
+    if (json.version !== VERSION) throw new Error(`Review file version ${String(json.version).slice(0, 12)} isn't supported (this page reads version ${VERSION}).`);
     if (!Array.isArray(json.rounds) || !json.rounds.length) throw new Error('The review file has no rounds.');
+    if (!Array.isArray(json.players) || json.players.length !== 2 || !json.players.every(n => typeof n === 'string')) {
+      throw new Error('The review file is damaged: it should name two players.');
+    }
     const rounds = json.rounds.map(unpackTimeline);
     rounds.forEach(tl => {
       const bad = T.validateTimeline(tl);
       if (bad.length) throw new Error(`Round ${tl.round} isn't valid: ${bad.slice(0, 3).join('; ')}`);
+      const k = tl.placements.findIndex(r => 'path' in r && !validPath(r.path));
+      if (k >= 0) throw new Error(`Round ${tl.round} isn't valid: placement ${k}'s falling-piece path is damaged.`);
     });
     return { title: json.title, players: json.players.slice(), date: json.date || null, anonymized: !!json.anonymized, rounds };
   }

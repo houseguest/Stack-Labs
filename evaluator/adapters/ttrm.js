@@ -1,7 +1,11 @@
-/* TETR.IO replay adapter (Node only): Tetra League .ttrm replays -> MatchTimelines.
+/* TETR.IO replay adapter: Tetra League .ttrm replays -> MatchTimelines. Runs in Node and in the browser (review.html).
    Replays store inputs, not boards, so each round is replayed with Triangle.js's engine
    (@haelp/teto/engine, pinned in package.json) and checked against the replay's own stats.
+   In Node the engine comes from node_modules; in the browser from vendor/teto-engine.js (window.TetoEngine), a bundle
+   of the same files made by evaluator/bundle-engine.js.
    The record format is described at the top of evaluator/timeline.js.
+   checkReplay(json) is the check to run before anything else on a file from someone else: format, game mode, players,
+   rules and size limits. startRound() is rebuildRound() in slices of frames, so the page can show progress.
 
    How the fields are filled:
    - Boards are all 40 rows (rows 0..39, top first), so a stack over 20 high loses nothing.
@@ -38,10 +42,12 @@
      `interaction_confirm` is processed (lines cancelled before the confirm don't count).
 
    Rounds use whatever rules their options say (the replays seen so far use Season 2 rules: B2B charging, all-mini+). */
+(function (root) {
 'use strict';
-const { Engine } = require('@haelp/teto/engine');
-const T = require('../timeline.js');
-const E = require('../../engine.js');
+const { Engine } = root.TetoEngine || require('@haelp/teto/engine');
+const T = root.StackTimeline || require('../timeline.js');
+const E = root.StackEngine || require('../../engine.js');
+const S = root.StackStats || require('../stats.js');
 
 const ROWS = 40;
 const SPIN = { normal: 'full', mini: 'mini' };
@@ -51,7 +57,6 @@ const RULE_KEYS = ['version', 'kickset', 'spinbonuses', 'combotable', 'b2bchaini
   'passthrough', 'garbageholesize', 'messiness_change', 'messiness_inner', 'garbagespeed', 'roundmode', 'bagtype',
   'nextcount', 'g', 'gincrease', 'gmargin', 'locktime', 'lockresets'];
 
-const S = require('../stats.js');
 const REASONS = { winner: 'winner', topout: 'topout', garbagesmash: 'garbage', disconnect: 'disconnect' };
 
 const sum = (list, f = x => x) => list.reduce((s, x) => s + f(x), 0);
@@ -312,6 +317,14 @@ const storedTotals = st => ({
 // opts.positions: also return, for each player, one position per placement (see capturePositions).
 // opts.paths: also give every record its falling piece's `path` (see capturePaths).
 function rebuildRound(json, r, opts = {}) {
+  const job = startRound(json, r, opts);
+  job.step(Infinity);
+  return job.finish();
+}
+
+// rebuildRound in slices: job.step(n) runs the next n frames, job.done says when every frame has run, and
+// job.finish() gives what rebuildRound returns. Slicing only splits the frame loop, so the result is the same.
+function startRound(json, r, opts = {}) {
   const info = readReplay(json).rounds[r];
   if (!info) throw new Error(`no round ${r + 1}`);
   const ps = playersOf(json, r);
@@ -323,15 +336,31 @@ function rebuildRound(json, r, opts = {}) {
 
   // Lockstep, one tick per frame, through the last frame + 1 (as Triangle.js's own replay test does).
   const last = Math.max(...sims.map(s => s.frames)) + 1;
-  for (let f = 0; f <= last; f++) {
-    for (const s of sims) {
-      if (s.done || f > s.frames + 1) continue;
-      s.engine.tick(s.buckets[f] || []);
-      if (s.afterTick) s.afterTick();
-      if (s.engine.toppedOut) s.done = true;
+  let f = 0;
+  return {
+    frames: last + 1,
+    get frame() { return f; },
+    get done() { return f > last; },
+    step(n) {
+      const stop = Math.min(last, f + n - 1);
+      for (; f <= stop; f++) {
+        for (const s of sims) {
+          if (s.done || f > s.frames + 1) continue;
+          s.engine.tick(s.buckets[f] || []);
+          if (s.afterTick) s.afterTick();
+          if (s.engine.toppedOut) s.done = true;
+        }
+      }
+    },
+    finish() {
+      if (f <= last) throw new Error('finish() before every frame has run');
+      return finishRound(json, ps, info, sims, opts);
     }
-  }
+  };
+}
 
+function finishRound(json, ps, info, sims, opts) {
+  const round = info.round;
   const placements = T.mergeByTime(sims[0].records, sims[1].records);
   const garbage = placements.filter(p => p.sent > 0).map(p => ({
     t: p.t, frame: p.frame, from: p.player, to: 1 - p.player, lines: p.sent,
@@ -461,5 +490,93 @@ function fromTtrm(json) {
   return json.replay.rounds.map((_, r) => rebuildRound(json, r).timeline);
 }
 
-module.exports = { readReplay, rebuildRound, checkRound, compareStats, fromTtrm, optionsOf, ROWS,
-  letter, rowsOf, placementOf, surgeOf, clearTypeFor };
+// ---- Checking a file before replaying it (review.html opens files from anyone) ----
+
+// The game version and Season 2 Tetra League rules every replay so far was played with (all 63 in replays/). The eval
+// was fitted and tested on these, and the checks were built on them.
+const KNOWN_VERSION = 19;
+const SEASON2_RULES = {
+  kickset: 'SRS+', spinbonuses: 'all-mini+', combotable: 'multiplier', b2bchaining: false, b2bcharging: true,
+  b2bcharge_at: 4, b2bcharge_base: 3, allclears: true, allclear_garbage: 5, allclear_b2b: 1, garbagespecialbonus: true,
+  openerphase: 14
+};
+// Limits for files from anyone: far above any real Tetra League match (the longest round seen is about 17,600 frames,
+// the most rounds 13), low enough that a made-up file can't keep the page busy for long.
+const LIMITS = { rounds: 30, frames: 60 * 60 * 60, eventsPerRound: 400000 };
+const SINGLE_PLAYER = { '40l': '40 Lines', blitz: 'Blitz', zenith: 'Quick Play', zenithex: 'Expert Quick Play', zen: 'Zen' };
+
+const isObj = x => !!x && typeof x === 'object' && !Array.isArray(x);
+const shortText = (x, n = 30) => String(x).slice(0, n);
+
+// Checks a parsed .ttrm before it's replayed. Returns { error, warnings }: error is null or { kind, message } (the
+// file can't be reviewed), warnings are messages to show next to the review. Messages are plain text, never HTML.
+// kind: notReplay, singlePlayer, oldFormat, formatVersion, mode, players, olderRules, differentRules, board, tooBig, broken.
+function checkReplay(json) {
+  const fail = (kind, message) => ({ error: { kind, message }, warnings: [] });
+  if (!isObj(json)) return fail('notReplay', "This isn't a TETR.IO replay.");
+  const replay = json.replay;
+  const oldFormat = 'endcontext' in json || ('data' in json && !replay);
+  if (json.ismulti === false || (isObj(replay) && Array.isArray(replay.events) && !replay.rounds)) {
+    const mode = SINGLE_PLAYER[json.gamemode] || SINGLE_PLAYER[json.gametype];
+    return fail('singlePlayer', `This is a single-player replay${mode ? ` (${mode})` : ''}. This page reviews Tetra League matches (.ttrm files).`);
+  }
+  if (oldFormat) {
+    return fail('oldFormat', "This replay is in TETR.IO's older replay format, from before Season 2 (July 2024). This page reads Season 2 Tetra League replays only.");
+  }
+  if (!isObj(replay) || !Array.isArray(replay.rounds) || !Array.isArray(replay.leaderboard)) {
+    return fail('notReplay', "This isn't a TETR.IO match replay: it has no rounds or players.");
+  }
+  if (json.version !== 1) {
+    return fail('formatVersion', json.version === undefined
+      ? "This replay doesn't say which replay format version it uses. This page reads version 1, the Season 2 format."
+      : `This replay uses replay format version ${shortText(json.version, 12)}. This page only reads version 1 (the Season 2 format), so it may be newer than this page.`);
+  }
+  if (json.gamemode !== 'league') {
+    const mode = typeof json.gamemode === 'string' && json.gamemode ? `a "${shortText(json.gamemode)}" replay` : 'not a Tetra League replay (probably a custom room)';
+    return fail('mode', `This is ${mode}. This page reviews Tetra League matches only: the win chance was fitted and tested on Tetra League games.`);
+  }
+  if (replay.leaderboard.length !== 2 || !replay.leaderboard.every(l => isObj(l) && typeof l.username === 'string' && l.id !== undefined)) {
+    return fail('players', 'This replay doesn\'t have exactly two players. Tetra League matches are one against one.');
+  }
+  if (!replay.rounds.length) return fail('broken', 'This replay has no rounds.');
+  if (replay.rounds.length > LIMITS.rounds) return fail('tooBig', `This replay has ${replay.rounds.length} rounds; the limit is ${LIMITS.rounds}.`);
+  const warnings = [];
+  const newer = new Set();
+  for (let r = 0; r < replay.rounds.length; r++) {
+    const round = replay.rounds[r];
+    const where = `Round ${r + 1}`;
+    if (!Array.isArray(round) || round.length !== 2) return fail('broken', `${where} doesn't have two players' games, so the file is damaged or not a 1v1 match.`);
+    for (const p of round) {
+      const ok = isObj(p) && isObj(p.replay) && Array.isArray(p.replay.events) && Number.isInteger(p.replay.frames) && p.replay.frames >= 0 &&
+        isObj(p.replay.results) && isObj(p.replay.results.stats);
+      if (!ok) return fail('broken', `${where}: a player's game is missing its inputs or results, so the file is damaged.`);
+      if (p.replay.frames > LIMITS.frames) return fail('tooBig', `${where} is longer than ${LIMITS.frames / 3600} minutes, which this page doesn't replay.`);
+      if (p.replay.events.length > LIMITS.eventsPerRound) return fail('tooBig', `${where} has more inputs than this page replays.`);
+      if (!replay.leaderboard.some(l => l.id === p.id)) return fail('broken', `${where} has a game by a player who isn't in the match.`);
+      const end = p.replay.events.find(e => isObj(e) && e.type === 'end');
+      if (!end || !isObj(end.data) || !isObj(end.data.options)) return fail('broken', `${where}: a player's game has no end, so the file is damaged or cut short.`);
+      const o = Object.assign({}, end.data.options, isObj(p.replay.options) ? p.replay.options : {});
+      if (typeof o.version !== 'number') return fail('broken', `${where} doesn't say which game version it was played on.`);
+      if (o.boardwidth !== 10 || o.boardheight !== 20) return fail('board', `${where} wasn't played on a 10 × 20 board.`);
+      const differ = Object.keys(SEASON2_RULES).filter(k => o[k] !== SEASON2_RULES[k]);
+      if (o.version < KNOWN_VERSION) {
+        return fail('olderRules', `This match was played under older TETR.IO rules (game version ${o.version}; Season 2 is version ${KNOWN_VERSION}). This page reviews Season 2 Tetra League matches only.`);
+      }
+      if (o.version === KNOWN_VERSION && differ.length) {
+        return fail('differentRules', `${where} wasn't played with Season 2 Tetra League rules (different: ${differ.join(', ')}). This page reviews matches played with those rules only.`);
+      }
+      if (o.version > KNOWN_VERSION) newer.add(`${o.version}${differ.length ? ` (rules changed: ${differ.join(', ')})` : ''}`);
+    }
+  }
+  if (newer.size) {
+    warnings.push(`This match was played on a newer TETR.IO game version (${[...newer].join(', ')}) than this page has been tested on (${KNOWN_VERSION}). ` +
+      "Every round is still checked against the replay's own results, but the win chance wasn't tested on these rules.");
+  }
+  return { error: null, warnings };
+}
+
+const api = { readReplay, rebuildRound, startRound, checkRound, compareStats, fromTtrm, optionsOf, checkReplay, ROWS,
+  KNOWN_VERSION, SEASON2_RULES, LIMITS, letter, rowsOf, placementOf, surgeOf, clearTypeFor };
+if (typeof module !== 'undefined' && module.exports) module.exports = api;
+else root.StackTtrm = api;
+})(typeof window !== 'undefined' ? window : globalThis);

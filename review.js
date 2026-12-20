@@ -1,11 +1,20 @@
-/* Stack Lab match review page (review.html): loads a review file (evaluator/review-data.js) and plays a match back.
+/* Stack Lab match review page (review.html): opens a TETR.IO .ttrm or a review file (evaluator/review-data.js) and
+   plays a match back. A .ttrm is rebuilt and checked here, in the browser, with the same code make-review.js uses
+   (evaluator/build-review.js, the engine from vendor/teto-engine.js); nothing is uploaded. A round that fails its
+   checks gets a warning instead of a review.
    Labels, stats, key moments and the eval are computed here with the evaluator's own code (labels.js, stats.js,
    eval.js, review-data.js, explain.js), so the page always agrees with the command-line tools.
+   Files can come from anyone: names and titles are cleaned and only ever shown as text.
    No move grades: they failed blind review. Notes are kept in localStorage, per match, and can be exported. */
 (function () {
   'use strict';
   const D = window.StackDraw, ENG = window.StackEngine, L = window.StackLabels, S = window.StackStats;
   const E = window.StackEval, RD = window.StackReviewData, X = window.StackExplain, CONFIG = window.StackEvalConfig;
+  const BR = window.StackBuildReview;
+
+  const MAX_MB = 30;                                   // real Tetra League replays are 0.5–3.5 MB
+  const ANON = ['Player A', 'Player B'];
+  const HIDE_KEY = 'stacklab.review.hideNames';
 
   const EARLY_MS = CONFIG.grading.earlySeconds * 1000; // the eval isn't shown reliable before this
   const WHY_PIECES = CONFIG.review.whyPieces;
@@ -24,7 +33,8 @@
   const state = {
     match: null, key: '', r: 0, round: null, cur: -1, t: 0, playing: false, speed: 1, lastTs: null,
     why: 'seven', range: null,          // range = { t0, t1 } in ms, picked on the graph
-    statsView: 'round', scope: 'move', notes: {}, storageOk: true
+    statsView: 'round', scope: 'move', notes: {}, storageOk: true,
+    hideNames: false, loadSeq: 0        // loadSeq: bumped to cancel a .ttrm still being rebuilt
   };
   let rounds = [];
   const layout = [null, null];
@@ -548,7 +558,7 @@
       const side = t.lines >= 0 ? 0 : 1;
       const bar = t.lines >= 0 ? `left:calc(50% - ${f}%);width:${f}%` : `left:50%;width:${f}%`;
       const who = Math.abs(t.lines) < 0.05 ? 'even' : `${signed(Math.abs(t.lines))} for ${escapeHtml(names[side])}`;
-      return `<div class="term"><span>${escapeHtml(t.label)}</span><span class="tbar" title="${names[0]} ← → ${names[1]}"><i style="${bar};background:${COL[side]}"></i></span><span class="tv">${who}</span></div>`;
+      return `<div class="term"><span>${escapeHtml(t.label)}</span><span class="tbar" title="${escapeHtml(names[0])} ← → ${escapeHtml(names[1])}"><i style="${bar};background:${COL[side]}"></i></span><span class="tv">${who}</span></div>`;
     }).join('') + `<p class="note" style="margin:0">Bars: ${escapeHtml(names[0])} to the left, ${escapeHtml(names[1])} to the right.</p>`;
   }
 
@@ -601,9 +611,11 @@
   function renderStats() {
     const names = state.match.players, match = state.statsView === 'match';
     document.querySelectorAll('[data-stats]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.stats === state.statsView)));
-    if (match && !state.matchStats) state.matchStats = S.matchStats(state.match.rounds);
+    const shown = state.match.rounds.filter(Boolean);      // rounds that failed their checks are left out
+    const left = state.match.rounds.length - shown.length;
+    if (match && !state.matchStats) state.matchStats = S.matchStats(shown);
     const st = match ? state.matchStats : state.round.stats;
-    $('stats-title').textContent = match ? `Whole match (${state.match.rounds.length} rounds)` : `Round ${state.r + 1}`;
+    $('stats-title').textContent = match ? `Whole match (${shown.length} round${shown.length === 1 ? '' : 's'}${left ? `; ${left} left out, see the warning` : ''})` : `Round ${state.r + 1}`;
     $('stats-table').innerHTML =
       `<thead><tr><th></th><th>${escapeHtml(names[0])}</th><th>${escapeHtml(names[1])}</th></tr></thead><tbody>` +
       (match ? MATCH_ROWS : ROUND_ROWS).map(([k, f]) => `<tr><td>${k}</td><td>${f(st[0])}</td><td>${f(st[1])}</td></tr>`).join('') + '</tbody>';
@@ -750,6 +762,19 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
 
+  // A notes file can come from someone else: keep only notes shaped exactly as saveNote makes them.
+  function validNote(n) {
+    const num = x => typeof x === 'number' && Number.isFinite(x);
+    if (!n || typeof n !== 'object' || typeof n.id !== 'string' || n.id.length > 80 || !MARKS[n.mark]) return false;
+    if (!Number.isInteger(n.round) || n.round < 1 || n.round > 99 || (n.text !== undefined && typeof n.text !== 'string') || (n.text || '').length > 5000) return false;
+    if (n.savedAt !== undefined && typeof n.savedAt !== 'string') return false;
+    if (n.scope === 'move') {
+      const m = n.move;
+      return !!m && (m.player === 0 || m.player === 1) && Number.isInteger(m.n) && num(m.t) && typeof m.piece === 'string' && /^[IJLOSTZ]$/.test(m.piece);
+    }
+    return n.scope === 'range' && !!n.range && num(n.range.t0) && num(n.range.t1);
+  }
+
   function importNotes(file) {
     const fr = new FileReader();
     fr.onload = () => {
@@ -759,7 +784,7 @@
       if (data.matchKey !== state.key) { $('note-status').textContent = 'Those notes are for a different match. Open that match first.'; return; }
       let added = 0, updated = 0;
       for (const n of data.notes) {
-        if (!n || !n.id || !MARKS[n.mark]) continue;
+        if (!validNote(n)) continue;
         const old = state.notes[n.id];
         if (!old) { state.notes[n.id] = n; added++; }
         else if ((n.savedAt || '') > (old.savedAt || '')) { state.notes[n.id] = n; updated++; }
@@ -821,6 +846,19 @@
     if (!state.match) return;
     stop();
     state.r = clamp(k, 0, state.match.rounds.length - 1);
+    // A round that failed its checks: the warning instead of the review.
+    const failed = !state.match.rounds[state.r];
+    $('round-fail').hidden = !failed;
+    $('layout').hidden = failed;
+    if (failed) {
+      state.round = null;
+      const problems = state.match.failed[state.r + 1] || [];
+      $('fail-title').textContent = `Round ${state.r + 1} couldn't be checked`;
+      $('fail-list').replaceChildren(...problems.slice(0, 12).map(p => { const li = document.createElement('li'); li.textContent = p; return li; }),
+        ...(problems.length > 12 ? [Object.assign(document.createElement('li'), { textContent: `and ${problems.length - 12} more` })] : []));
+      renderRounds();
+      return;
+    }
     state.round = roundData(state.r);
     state.range = null;
     if (state.why === 'range') state.why = 'seven';
@@ -840,13 +878,16 @@
     box.innerHTML = '<span class="label">Round:</span>';
     const wins = [0, 0];
     m.rounds.forEach((tl, k) => {
-      if (tl.winner === 0 || tl.winner === 1) wins[tl.winner]++;
+      // The winner as the replay records it, also for a round that failed its checks.
+      const winner = tl ? tl.winner : m.winners[k];
+      if (winner === 0 || winner === 1) wins[winner]++;
       const b = document.createElement('button');
       b.type = 'button';
       b.setAttribute('aria-pressed', String(k === state.r));
-      const who = tl.winner === 0 ? 'a' : tl.winner === 1 ? 'b' : '';
-      b.innerHTML = `<span class="dot ${who}"></span>${k + 1}`;
-      b.title = tl.winner === null ? `Round ${k + 1}: no result` : `Round ${k + 1}: won by ${m.players[tl.winner]}`;
+      const who = winner === 0 ? 'a' : winner === 1 ? 'b' : '';
+      b.innerHTML = tl ? `<span class="dot ${who}"></span>${k + 1}` : `<span class="dot x" aria-hidden="true">!</span>${k + 1}`;
+      b.title = (winner === 0 || winner === 1 ? `Round ${k + 1}: won by ${m.players[winner]}` : `Round ${k + 1}: no result`) +
+        (tl ? '' : ' (not shown: it failed its checks)');
       b.setAttribute('aria-label', b.title);
       b.addEventListener('click', () => selectRound(k));
       box.appendChild(b);
@@ -864,25 +905,74 @@
     el.textContent = msg;
     el.hidden = !msg;
   }
+  function showWarnings(list) {
+    $('warn').textContent = list.join(' ');
+    $('warn').hidden = !list.length;
+  }
 
-  function loadMatch(json, fileLabel) {
-    let m;
-    try { m = RD.readReviewFile(json); } catch (e) { showError(e.message); return false; }
-    showError('');
-    state.match = m;
-    state.key = RD.matchKey(m.rounds);
-    state.matchStats = null;
-    rounds = [];
-    loadNotes();
+  // Text from a file (names, titles, file names): no control or invisible formatting characters (which could reorder
+  // or hide text), one line, at most max characters. Only ever shown with textContent or escapeHtml.
+  function cleanText(s, max) {
+    const chars = Array.from(String(s === null || s === undefined ? '' : s).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '').replace(/\s+/g, ' ').trim());
+    return chars.length > max ? chars.slice(0, max - 1).join('') + '…' : chars.join('');
+  }
+
+  // Names and title as shown: the cleaned real ones, or Player A / Player B with "Hide names" on. The file name is
+  // hidden too then (a .ttrm's name is usually its replay ID).
+  function applyNames() {
+    const m = state.match;
+    $('names-btn').setAttribute('aria-pressed', String(state.hideNames));
+    if (!m) return;
+    m.players = state.hideNames ? ANON.slice() : m.realPlayers.slice();
+    const generated = m.rawTitle === `${m.rawPlayers[0]} vs ${m.rawPlayers[1]}`;
+    const mentions = m.realPlayers.some(n => n && String(m.rawTitle || '').toLowerCase().includes(n.toLowerCase()));
+    m.title = generated ? `${m.players[0]} vs ${m.players[1]}` : (state.hideNames && mentions ? 'Match review' : cleanText(m.rawTitle, 80));
     $('title').textContent = m.title || 'Match review';
     document.title = `${m.title || 'Match review'} · Stack lab`;
-    const noPaths = m.rounds.every(tl => tl.placements.every(r => !r.path));
-    $('file-info').textContent = [fileLabel, m.date, `${m.rounds.length} rounds`, m.anonymized ? 'names removed' : null,
+    const noPaths = m.rounds.every(tl => !tl || tl.placements.every(r => !r.path));
+    const failed = m.rounds.filter(tl => !tl).length;
+    $('file-info').textContent = [state.hideNames ? null : m.fileLabel, m.date ? cleanText(m.date, 20) : null, `${m.rounds.length} round${m.rounds.length === 1 ? '' : 's'}`,
+      failed ? `${failed} not shown (failed checks)` : null,
+      m.anonymized ? 'names removed' : state.hideNames ? 'names hidden' : null,
       noPaths ? 'no falling pieces (made before they were recorded; convert it again)' : null].filter(Boolean).join(' · ');
     m.players.forEach((name, p) => {
       $(`p${p}`).querySelector('.nm').textContent = name;
       $(`p${p}`).querySelector('canvas').setAttribute('aria-label', `${name}'s board`);
     });
+  }
+
+  function toggleNames() {
+    state.hideNames = !state.hideNames;
+    try { localStorage.setItem(HIDE_KEY, state.hideNames ? '1' : '0'); } catch (e) { /* not stored: fine */ }
+    applyNames();
+    if (!state.match) return;
+    renderRounds();
+    if (state.round) { renderStats(); renderMoments(); render(); renderSide(true); }
+    renderNotesList();
+  }
+
+  // extra (a .ttrm rebuilt in the page): { failed: [{ round, problems }], winners, roundCount }. Failed rounds become
+  // null in match.rounds, so round numbers and note IDs stay the replay's own.
+  function loadMatch(json, fileLabel, extra) {
+    let m;
+    try { m = RD.readReviewFile(json); } catch (e) { showError(e.message); return false; }
+    showError('');
+    if (extra) {
+      const byRound = new Map(m.rounds.map(tl => [tl.round, tl]));
+      m.rounds = Array.from({ length: extra.roundCount }, (_, k) => byRound.get(k + 1) || null);
+      m.failed = Object.fromEntries(extra.failed.map(f => [f.round, f.problems]));
+      m.winners = extra.winners;
+    } else { m.failed = {}; m.winners = m.rounds.map(tl => tl.winner); }
+    m.rawPlayers = m.players.slice();
+    m.rawTitle = m.title;
+    m.realPlayers = m.players.map((n, p) => cleanText(n, 24) || ANON[p]);
+    m.fileLabel = fileLabel ? cleanText(fileLabel, 60) : '';
+    state.match = m;
+    state.key = RD.matchKey(m.rounds.map(tl => tl || { placements: [] }));
+    state.matchStats = null;
+    rounds = [];
+    loadNotes();
+    applyNames();
     state.r = 0;
     selectRound(0);
     renderNotesList();
@@ -891,19 +981,76 @@
   }
 
   function loadDemo() {
+    state.loadSeq++;
+    $('progress').hidden = true;
+    showWarnings([]);
     if (window.STACKLAB_REVIEW_DEMO) loadMatch(window.STACKLAB_REVIEW_DEMO, 'built-in demo');
-    else showError('The demo file (review-demo.js) is missing. Open a review file instead.');
+    else showError('The demo file (review-demo.js) is missing. Open a replay instead.');
   }
 
+  function showProgress(text, frac) {
+    $('progress').hidden = false;
+    $('progress-text').textContent = text;
+    if (frac === null) $('progress-bar').removeAttribute('value'); else $('progress-bar').value = frac;
+  }
+
+  // A .ttrm: rebuilt and checked here, a few milliseconds at a time so the page keeps responding.
+  function loadReplay(json, name) {
+    const seq = ++state.loadSeq;
+    const label = cleanText(name, 60);
+    showError('');
+    showWarnings([]);
+    showProgress(`Rebuilding ${label} from its inputs…`, 0);
+    BR.runReview(json, {
+      isCancelled: () => seq !== state.loadSeq,
+      onProgress: p => showProgress(`Rebuilding and checking round ${p.round + 1} of ${p.rounds}…`, p.done / p.total)
+    }).then(res => {
+      if (res.cancelled || seq !== state.loadSeq) return;
+      $('progress').hidden = true;
+      if (res.error) { showError(`${label}: ${res.error.message}`); return; }
+      if (!res.file) {
+        const list = res.failed.map(f => `Round ${f.round}: ${f.problems.slice(0, 3).join('; ')}`);
+        showError(`${label}: no round could be checked. Rebuilding the rounds from the replay's inputs didn't give the results the replay records, so no review is shown.\n${list.slice(0, 6).join('\n')}`);
+        return;
+      }
+      const warnings = res.warnings.slice();
+      if (res.failed.length) {
+        const which = res.failed.map(f => f.round).join(', ');
+        warnings.push(`Round${res.failed.length === 1 ? '' : 's'} ${which} couldn't be checked against the replay's own results, so ${res.failed.length === 1 ? "it isn't" : "they aren't"} shown (marked ! below).`);
+      }
+      if (loadMatch(res.file, name, { failed: res.failed, winners: res.winners, roundCount: res.winners.length })) showWarnings(warnings);
+    }).catch(e => {
+      if (seq !== state.loadSeq) return;
+      $('progress').hidden = true;
+      showError(`${label}: something went wrong while rebuilding it (${e && e.message ? e.message : e}). Please send feedback.`);
+    });
+  }
+
+  // Anything opened or dropped. Files can come from anyone, so they're size-limited and checked before use.
   function readFile(file) {
     if (!file) return;
+    const label = cleanText(file.name, 60);
+    if (file.size > MAX_MB * 1024 * 1024) {
+      showError(`${label} is ${(file.size / 1024 / 1024).toFixed(0)} MB. This page opens files up to ${MAX_MB} MB; a Tetra League replay is usually under 4 MB.`);
+      return;
+    }
+    if (!file.size) { showError(`${label} is empty.`); return; }
     const fr = new FileReader();
     fr.onload = () => {
       let json;
-      try { json = JSON.parse(fr.result); } catch (e) { showError(`${file.name} isn't a JSON file.`); return; }
-      loadMatch(json, file.name);
+      try { json = JSON.parse(fr.result); } catch (e) {
+        if (/\.ttrm?$/i.test(file.name)) showError(`${label} is damaged: it isn't valid replay data (it may be cut short). Try downloading the replay from TETR.IO again.`);
+        else if (/\.json$/i.test(file.name)) showError(`${label} isn't valid JSON, so it isn't a Stack lab review file.`);
+        else showError(`${label} isn't a TETR.IO replay (.ttrm) or a Stack lab review file.`);
+        return;
+      }
+      const obj = json && typeof json === 'object' && !Array.isArray(json);
+      if (obj && json.format === RD.FORMAT) { state.loadSeq++; $('progress').hidden = true; showWarnings([]); loadMatch(json, file.name); }
+      else if (obj && json.format === 'stacklab-review-notes') showError(`${label} is a notes file. Open its match first, then use Notes → Import notes.`);
+      else if (obj && ('replay' in json || 'endcontext' in json || 'gamemode' in json || 'gametype' in json || 'ismulti' in json)) loadReplay(json, file.name);
+      else showError(`${label} isn't a TETR.IO replay (.ttrm) or a Stack lab review file.`);
     };
-    fr.onerror = () => showError(`Couldn't read ${file.name}.`);
+    fr.onerror = () => showError(`Couldn't read ${label}.`);
     fr.readAsText(file);
   }
 
@@ -918,6 +1065,9 @@
     $('open-btn').addEventListener('click', () => $('file-input').click());
     $('file-input').addEventListener('change', e => { readFile(e.target.files[0]); e.target.value = ''; });
     $('demo-btn').addEventListener('click', loadDemo);
+    $('names-btn').addEventListener('click', toggleNames);
+    $('progress-cancel').addEventListener('click', () => { state.loadSeq++; $('progress').hidden = true; });
+    try { state.hideNames = localStorage.getItem(HIDE_KEY) === '1'; } catch (e) { /* no storage: names shown */ }
 
     let dragDepth = 0;
     window.addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; $('drop').hidden = false; });
@@ -985,9 +1135,14 @@
     $('notes-file').addEventListener('change', e => { if (e.target.files[0]) importNotes(e.target.files[0]); e.target.value = ''; });
 
     document.addEventListener('keydown', e => {
-      if (!state.round || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (!state.match || e.ctrlKey || e.metaKey || e.altKey) return;
       if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
       const k = e.key;
+      if (!state.round) {                 // a round that failed its checks: only moving between rounds
+        if (k === '[') selectRound(state.r - 1);
+        else if (k === ']') selectRound(state.r + 1);
+        return;
+      }
       if (k === ' ') { e.preventDefault(); state.playing ? stop() : play(); }
       else if (k === 'ArrowLeft') { e.preventDefault(); step(-1); }
       else if (k === 'ArrowRight') { e.preventDefault(); step(1); }
@@ -1018,7 +1173,7 @@
     sizeBoard(0); sizeBoard(1); sizeGraph();
     loadDemo();
     if (state.match && hash.has('round')) selectRound(Number(hash.get('round')) - 1);
-    if (state.match && hash.has('t')) seekTime(Number(hash.get('t')) * 1000);
+    if (state.round && hash.has('t')) seekTime(Number(hash.get('t')) * 1000);
   }
 
   init();

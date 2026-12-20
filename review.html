@@ -27,7 +27,18 @@ header{padding:14px max(3vw,12px) 6px;display:flex;flex-wrap:wrap;gap:10px 16px;
 header h1{font-size:clamp(22px,3.4vw,32px)}
 header .sub{color:var(--muted);font-size:14px}
 header .files{display:flex;gap:8px;flex-wrap:wrap}
-#error{margin:0 max(3vw,12px);padding:10px 14px;border:1px solid #6b2a24;background:#2a1513;border-radius:8px}
+header .feedback{display:inline-flex;align-items:center;min-height:40px;padding:0 6px}
+header .privacy{color:var(--muted);font-size:13px;margin-top:2px}
+#error{margin:0 max(3vw,12px);padding:10px 14px;border:1px solid #6b2a24;background:#2a1513;border-radius:8px;white-space:pre-line}
+#warn{margin:6px max(3vw,12px) 0;padding:10px 14px;border:1px solid #6b5520;background:#2a2312;border-radius:8px}
+#progress{margin:6px max(3vw,12px) 0;padding:10px 14px;border:1px solid var(--line);background:var(--panel);border-radius:8px;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+#progress progress{flex:1 1 200px;height:12px;accent-color:var(--cyan)}
+#progress .ptext{flex:1 1 100%;font-size:14px}
+.fail{max-width:760px}
+.fail ul{font-size:14px;color:var(--muted)}
+.dot.x{background:none;width:auto;height:auto;border-radius:0;color:#ffb347;font-weight:700;line-height:1}
+footer{padding:4px max(3vw,12px) 28px;color:var(--muted);font-size:13px}
+footer p{max-width:1400px;margin:4px auto}
 main{padding:6px max(3vw,12px) 24px}
 .wrap{max-width:1400px;margin:0 auto}
 
@@ -127,19 +138,36 @@ textarea{width:100%;min-height:70px;background:#0d0f13;border:1px solid var(--li
   <div>
     <h1 id="title">Match review</h1>
     <div class="sub"><a href="index.html">← Stack lab</a> · <span id="file-info">Loading…</span></div>
+    <div class="privacy">Open or drop a Tetra League replay (.ttrm). Files stay in your browser: nothing is uploaded.</div>
   </div>
   <div class="files">
-    <button type="button" id="open-btn">Open review file</button>
+    <button type="button" id="open-btn">Open replay</button>
     <button type="button" id="demo-btn">Demo match</button>
-    <input type="file" id="file-input" accept=".json,.ttrm" hidden>
+    <button type="button" id="names-btn" aria-pressed="false">Hide names</button>
+    <a class="feedback" href="https://github.com/houseguest/Stack-Labs/issues/new" target="_blank" rel="noopener noreferrer">Send feedback</a>
+    <input type="file" id="file-input" accept=".ttrm,.json" hidden>
   </div>
 </header>
+<div id="progress" hidden aria-live="polite">
+  <span class="ptext" id="progress-text"></span>
+  <progress id="progress-bar" max="1" value="0"></progress>
+  <button type="button" id="progress-cancel">Cancel</button>
+</div>
 <div id="error" role="alert" hidden></div>
+<div id="warn" role="status" hidden></div>
 
 <main><div class="wrap">
   <div class="rounds" id="rounds"></div>
 
-  <div class="layout">
+  <div class="card fail" id="round-fail" hidden>
+    <h2 id="fail-title"></h2>
+    <p>Rebuilding this round from the replay's inputs didn't give the results the replay itself records, so a review of it could be wrong. It isn't shown. The other rounds passed every check.</p>
+    <p class="note">What didn't match:</p>
+    <ul id="fail-list"></ul>
+    <p class="note">If you think this is a bug, please <a href="https://github.com/houseguest/Stack-Labs/issues/new" target="_blank" rel="noopener noreferrer">send feedback</a> and say which round it was. Only attach the replay if you're happy to share it: it holds both players' names.</p>
+  </div>
+
+  <div class="layout" id="layout">
     <section class="replay" aria-label="Replay">
       <div class="boards">
         <div class="player" id="p0">
@@ -253,6 +281,7 @@ textarea{width:100%;min-height:70px;background:#0d0f13;border:1px solid var(--li
         <h2>About the win chance</h2>
         <p><b>What it is.</b> The win chance comes from the eval: a score in lines of garbage that adds up, for each player, the room left on the board (stack height plus incoming garbage), rows with covered holes, B2B, surge charge, combo, open wells, a ready T-spin double or quad, attack over the last 10 s, and attack sent this round. Every 10 lines ahead triples the odds. The weights were fitted on 164 rounds of Tetra League replays (<span id="eval-name"></span>). It doesn't know who is the better player and it doesn't look ahead.</p>
         <p><b>The first 20 s.</b> It isn't shown to be reliable in the first 20 s of a round, so that part of the graph is shaded.</p>
+        <p><b>Which players it was tested on.</b> Season 2 Tetra League games from one week, mostly between A and S rank. A small test on 5 top players' matches was inconclusive (below), and it hasn't been tested on lower ranks. Expect it to be less accurate the further a match is from A–S.</p>
         <p><b>How it did on matches it was never fitted on.</b> Scores are log loss: lower is better, and always saying 50% scores 0.693. Ranges are 95% intervals.</p>
         <ul>
           <li><b>What passed:</b> on the final held-out test (92 rounds), it beat the older hand-set eval, a net-garbage count and always saying 50% on the main score (0.627 against 0.748, 0.695 and 0.693), and every one of those three differences had its whole interval below 0, so none of them is likely luck.</li>
@@ -266,7 +295,13 @@ textarea{width:100%;min-height:70px;background:#0d0f13;border:1px solid var(--li
   </div>
 </div></main>
 
-<div class="drop" id="drop" hidden>Drop a review file to open it</div>
+<footer>
+  <p>Files you open stay in your browser: the replay is rebuilt and reviewed on your device and nothing is uploaded. Your notes are kept in this browser only.</p>
+  <p>The win chance was fitted and tested on Season 2 Tetra League games, mostly A to S rank (see About).</p>
+  <p>Stack lab is a fan-made tool and isn't affiliated with or endorsed by TETR.IO or osk. Replays are rebuilt with the engine from Triangle.js (MIT license; notices in <a href="vendor/teto-engine.js">vendor/teto-engine.js</a>). <a href="https://github.com/houseguest/Stack-Labs/issues/new" target="_blank" rel="noopener noreferrer">Send feedback</a></p>
+</footer>
+
+<div class="drop" id="drop" hidden>Drop a replay (.ttrm) or review file to open it</div>
 
 <script src="engine.js"></script>
 <script src="draw.js"></script>
@@ -277,6 +312,9 @@ textarea{width:100%;min-height:70px;background:#0d0f13;border:1px solid var(--li
 <script src="evaluator/eval.js"></script>
 <script src="evaluator/review-data.js"></script>
 <script src="evaluator/explain.js"></script>
+<script src="vendor/teto-engine.js"></script>
+<script src="evaluator/adapters/ttrm.js"></script>
+<script src="evaluator/build-review.js"></script>
 <script src="review-demo.js"></script>
 <script src="review.js"></script>
 </body>

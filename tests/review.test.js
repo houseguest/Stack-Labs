@@ -59,6 +59,20 @@ test('readReviewFile unpacks and validates; refuses a .ttrm with the command to 
   assert.throws(() => R.readReviewFile(Object.assign({}, file, { version: 99 })), /version 99/);
 });
 
+test('readReviewFile refuses damaged player lists and falling-piece paths (review files can come from anyone)', () => {
+  const file = copy(MR.makeReview(fixture).file);
+  assert.throws(() => R.readReviewFile(Object.assign(copy(file), { players: '<b>x</b>' })), /should name two players/);
+  const far = copy(file);
+  far.rounds[0].placements[3].path.push([far.rounds[0].placements[3].frame, 4, -1e9, 0]);
+  assert.throws(() => R.readReviewFile(far), /placement 3's falling-piece path is damaged/);
+  const piece = copy(file);
+  piece.rounds[0].placements[0].path[0][4] = '<img>';
+  assert.throws(() => R.readReviewFile(piece), /falling-piece path is damaged/);
+  const noPath = copy(file);
+  delete noPath.rounds[0].placements[0].path;
+  assert.strictEqual(R.readReviewFile(noPath).rounds.length, 1, 'a placement without a path still loads');
+});
+
 test('matchKey ignores names; evalVersion changes with the weights', () => {
   const a = R.readReviewFile(copy(MR.makeReview(fixture).file));
   const b = R.readReviewFile(copy(MR.makeReview(fixture, { anonymize: true }).file));
