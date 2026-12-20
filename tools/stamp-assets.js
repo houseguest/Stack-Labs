@@ -12,7 +12,9 @@ const ROOT = path.join(__dirname, '..');
 const PAGES = ['index.html', 'bot.html', 'lab.html', 'review.html', 'about.html'];
 const ASSET = /(<script src="|<link rel="stylesheet" href=")([^"?:]+)(\?v=[^"]*)?"/g;
 
-const hashOf = file => crypto.createHash('sha256').update(fs.readFileSync(path.join(ROOT, file))).digest('hex').slice(0, 10);
+// Line endings are ignored, so a Windows checkout (CRLF) and a fresh clone elsewhere (LF) give the same stamps.
+const hashOf = file => crypto.createHash('sha256')
+  .update(fs.readFileSync(path.join(ROOT, file), 'utf8').replace(/\r\n/g, '\n')).digest('hex').slice(0, 10);
 
 // The page with every local asset stamped with its current hash, and the assets whose stamp was missing or old.
 function stampPage(html) {

@@ -1,0 +1,4 @@
+# Text files are stored and checked out with LF, so asset hashes (tools/stamp-assets.js) match on every machine.
+* text=auto eol=lf
+*.png binary
+*.ttrm -text
