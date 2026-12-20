@@ -184,7 +184,7 @@ test('explainChange uses the surge actually released in the window, not the char
     tempo: { total: 0, pace: 0 }, pressure: { total: 0, netGarbage: 0 } });
   // A record: who placed it, the surge it released, the charge held after it.
   const rec = (player, surgeReleased = 0, surge = 0) => ({ player, surgeReleased, surge });
-  // A window over 3 pieces, as in demo round 5: B's charge was 13 at the start, rose to 14, then 14 was released.
+  // A window over 3 pieces: B's charge was 13 at the start, rose to 14, then 14 was released.
   const a = { i: 0, p: [0.4, 0.6], lines: 0, terms: terms(-6.4), players: [pl({}), pl({ surge: 13 })] };
   const b = { i: 3, p: [0.5, 0.5], lines: 0, terms: terms(0), players: [pl({}), pl({ surge: 0 })] };
   const placements = [rec(1, 0, 13), rec(1, 0, 14), rec(0), rec(1, 14, 0)];
@@ -199,17 +199,17 @@ test('explainChange uses the surge actually released in the window, not the char
   const many = [rec(1, 0, 13), rec(1, 0, 14), rec(1, 14, 0), rec(0), rec(1, 0, 9), rec(1, 9, 0), rec(1, 0, 5)];
   assert.strictEqual(X.explainChange(a, b2, ['A', 'B'], undefined, many).items[0].text,
     'B released 14 + 9 = 23 lines of surge in 2 releases (charge 13 → 14 → 0 → 9 → 0 → 5)');
-  // The demo's round 5 release, through the real eval points: B's last 7 pieces up to it.
+  // The demo's round 2 release, through the real eval points: B's last 7 pieces up to it (the charge rose inside them).
   const E = require('../evaluator/eval.js');
   const dt = fs.readFileSync(path.join(ROOT, 'review-demo.js'), 'utf8');
-  const demo = R.readReviewFile(JSON.parse(dt.slice(dt.indexOf('{'), dt.lastIndexOf('}') + 1))), tl5 = demo.rounds[4], ev = E.evalRound(tl5);
-  const ps = tl5.placements;
+  const demo = R.readReviewFile(JSON.parse(dt.slice(dt.indexOf('{'), dt.lastIndexOf('}') + 1))), tl2 = demo.rounds[1], ev = E.evalRound(tl2);
+  const ps = tl2.placements;
   const k = ps.findIndex(r => r.surgeReleased > 0 && r.player === 1);
-  assert.strictEqual(ps[k].surgeReleased, 14);
-  assert.ok(ps[k].frame < tl5.rules.garbagemargin, 'released before the garbage multiplier starts rising');
+  assert.strictEqual(ps[k].surgeReleased, 7);
+  assert.ok(ps[k].frame < tl2.rules.garbagemargin, 'released before the garbage multiplier starts rising');
   const mine = ps.map((r, i) => i).filter(i => ps[i].player === 1 && i <= k).slice(-7);
   const said = X.explainChange(ev.points[mine[0]], ev.points[k + 1], demo.players, undefined, ps).items.find(it => it.part === 'surge');
-  assert.strictEqual(said.text, 'Player B released 14 lines of surge (charge 13 → 14 → 0)');
+  assert.strictEqual(said.text, 'Player B released 7 lines of surge (charge 5 → 7 → 0)');
 });
 
 // Every string value in an object (not keys).

@@ -142,7 +142,7 @@
       const k = rot.tests[rot.used];
       res = `Tests 1-${rot.used} are blocked, so SRS uses <b>test ${k.test}</b> and moves the piece <b>${shiftWords(k.dx, k.dy)}</b>.`;
     }
-    if (rot.dir === 2) res += ' (The 180 table here is simplified, not an exact copy of any game.)';
+    if (rot.dir === 2) res += ' <span class="faint">(simplified 180 table)</span>';
     $('result').innerHTML = res;
   }
 
@@ -244,7 +244,7 @@
   }
   let lastHash = '';
   function updateLinks() {
-    $('play-link').href = 'index.html#map=' + E.boardToMap(game.board);
+    $('play-link').href = 'bot.html#map=' + E.boardToMap(game.board);
     const h = hashFor();
     if (h === lastHash) return;
     lastHash = h;
@@ -373,17 +373,17 @@
     const url = new URL('lab.html' + hashFor(), location.href).href, box = $('link-box');
     try {
       await navigator.clipboard.writeText(url);
-      box.hidden = true; $('copy-msg').textContent = 'Link copied. It opens the lab with this board and piece.';
+      box.hidden = true; $('copy-msg').textContent = 'Copied';
     } catch (err) {
       box.hidden = false; box.value = url; box.focus(); box.select();
-      $('copy-msg').textContent = 'Couldn\'t copy automatically here. The link is selected below: press Ctrl+C (Cmd+C on a Mac).';
+      $('copy-msg').textContent = 'Press Ctrl+C to copy';
     }
   });
   $('load').addEventListener('click', () => { $('load-msg').textContent = loadText($('paste').value) || 'Loaded.'; });
 
-  $('keys-note').innerHTML = `Keys (from your game settings): <kbd>${keyName(keys.left)}</kbd> <kbd>${keyName(keys.right)}</kbd> move, ` +
-    `<kbd>${keyName(keys.soft)}</kbd> down one, <kbd>${keyName(keys.hard)}</kbd> drop to the floor, ` +
-    `<kbd>${keyName(keys.ccw)}</kbd> <kbd>${keyName(keys.cw)}</kbd> <kbd>${keyName(keys.r180)}</kbd> rotate. Click the board to move the piece there.`;
+  $('keys-note').innerHTML = `<kbd>${keyName(keys.left)}</kbd> <kbd>${keyName(keys.right)}</kbd> move, ` +
+    `<kbd>${keyName(keys.soft)}</kbd> down, <kbd>${keyName(keys.hard)}</kbd> drop, ` +
+    `<kbd>${keyName(keys.ccw)}</kbd> <kbd>${keyName(keys.cw)}</kbd> <kbd>${keyName(keys.r180)}</kbd> rotate · click to place`;
 
   // ---------- boot ----------
   window.stackLab = { engine: E, game, get rotation() { return rot; } };

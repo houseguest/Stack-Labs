@@ -51,7 +51,7 @@
     player.onLock = ev => { showAction($('act-me'), ev); renderLog(); };
     if (opp) opp.onLock = ev => showAction($('act-opp'), ev);
     botAcc = 0; dummyAcc = 0; winner = null; lastKickText = '';
-    $('seed-note').textContent = `This round's seed is ${seed}. Type it above to replay the same pieces.`;
+    $('seed-note').textContent = `This round: ${seed}`;
     cvOpp.hidden = roundMode !== 'bot';
     $('opp-card').hidden = roundMode === 'bot';
     oppLabel();
@@ -223,7 +223,7 @@
     const Y = y => top + (y - E.VISIBLE_TOP) * c;
 
     ctx.font = `600 ${Math.max(13, Math.round(c * 0.55))}px Inter, system-ui, sans-serif`;
-    ctx.fillStyle = '#a2a8b3';
+    ctx.fillStyle = '#9aa1ac';
     ctx.fillText('Hold', 0.1 * c, top - 0.35 * c);
     ctx.fillText('Next', nx + 0.1 * c, top - 0.35 * c);
 
@@ -292,24 +292,24 @@
     $('st-me').innerHTML = statsHtml(player);
     $('st-opp').innerHTML = opp && roundMode === 'bot' ? statsHtml(opp) : '';
     $('kick-info').hidden = !S.overlays.kick;
-    $('kick-info').innerHTML = lastKickText || 'Last rotation: none yet.';
+    $('kick-info').innerHTML = lastKickText || 'Last rotation: –';
     $('bag-info').hidden = !S.overlays.bag;
     const bag = player.snapshot().bag;
     $('bag-info').innerHTML = bag
-      ? `7-bag: piece <b>${bag.position} of 7</b> dealt · ` + (bag.remaining.length ? `still to come: <b>${bag.remaining.join(' ')}</b>` : 'bag done, the next piece starts a new one')
+      ? `7-bag: <b>${bag.position}/7</b> · ` + (bag.remaining.length ? `left <b>${bag.remaining.join(' ')}</b>` : 'new bag next')
       : '';
     $('score').textContent = roundMode === 'bot' ? `Score ${score.you} – ${score.opp}` : '';
-    if (roundMode === 'dummy') $('opp-card-text').textContent = `Sends ${Math.round(S.dummyLines)} lines every ${S.dummyEvery} seconds. It can't be topped out, so play until you do.`;
+    if (roundMode === 'dummy') $('opp-card-text').textContent = `${Math.round(S.dummyLines)} lines every ${S.dummyEvery} s`;
   }
 
   function oppLabel() {
     const m = roundMode;
     $('opp-name').textContent = m === 'bot' ? 'Bot' : m === 'dummy' ? 'Garbage dummy' : 'Solo';
-    $('opp-sub').textContent = m === 'bot' ? `${(+S.pps).toFixed(1)} PPS · same pieces as you` : '';
+    $('opp-sub').textContent = m === 'bot' ? `${(+S.pps).toFixed(1)} PPS` : '';
     $('opp-card-title').textContent = m === 'dummy' ? 'Garbage dummy' : 'Solo practice';
     $('opp-card-text').textContent = m === 'dummy'
-      ? `Sends ${Math.round(S.dummyLines)} lines every ${S.dummyEvery} seconds. It can't be topped out, so play until you do.`
-      : 'No opponent. Use this to drill openers, spins and the overlays without garbage.';
+      ? `${Math.round(S.dummyLines)} lines every ${S.dummyEvery} s`
+      : 'No opponent';
   }
 
   function setOverlay() {
@@ -317,12 +317,12 @@
     if (phase === 'play') { ov.hidden = true; return; }
     ov.hidden = false;
     t.className = '';
-    if (phase === 'ready') { t.textContent = 'Ready'; x.textContent = 'Click here, then press Enter to start.'; b.hidden = false; b.textContent = 'Start'; }
+    if (phase === 'ready') { t.textContent = 'Ready'; x.textContent = 'Press Enter'; b.hidden = false; b.textContent = 'Start'; }
     else if (phase === 'countdown') { t.textContent = String(Math.max(1, Math.ceil(countdown / 500))); t.className = 'big'; x.textContent = ''; b.hidden = true; }
     else {
       const sec = player.time / 1000;
       t.textContent = winner === 'you' ? 'You win' : winner === 'opp' ? 'Bot wins' : winner === 'draw' ? 'Draw' : 'Topped out';
-      x.textContent = `${player.stats.pieces} pieces · ${(player.stats.pieces / Math.max(sec, 0.001)).toFixed(2)} PPS · ${(player.stats.attack / Math.max(sec, 0.001) * 60).toFixed(1)} APM. Press Enter or R to play again.`;
+      x.textContent = `${player.stats.pieces} pieces · ${(player.stats.pieces / Math.max(sec, 0.001)).toFixed(2)} PPS · ${(player.stats.attack / Math.max(sec, 0.001) * 60).toFixed(1)} APM`;
       b.hidden = false; b.textContent = 'Play again';
     }
   }
@@ -345,7 +345,7 @@
     const rows = (player ? player.events : []).slice(-12).reverse().map(eventRow);
     $('log-body').innerHTML = rows.length
       ? rows.map(r => '<tr>' + Object.values(r).map(v => `<td>${esc(v)}</td>`).join('') + '</tr>').join('')
-      : '<tr><td colspan="6">No placements yet. Start a round and place a piece.</td></tr>';
+      : '<tr><td colspan="6" class="faint">No placements yet</td></tr>';
   }
 
   async function copyText(text, label) {
@@ -353,10 +353,10 @@
     try {
       await navigator.clipboard.writeText(text);
       boxEl.hidden = true;
-      msg.textContent = `${label} copied to your clipboard.`;
+      msg.textContent = `${label} copied`;
     } catch (err) {
       boxEl.hidden = false; boxEl.value = text; boxEl.focus(); boxEl.select();
-      msg.textContent = "Couldn't copy automatically here. The text is selected below: press Ctrl+C (Cmd+C on a Mac).";
+      msg.textContent = 'Press Ctrl+C to copy';
     }
   }
   $('copy-log').addEventListener('click', () => copyText(JSON.stringify({ seed: player.seed, rules: player.rules, events: player.events }), 'Log'));
@@ -371,7 +371,7 @@
     const tl = timeline();
     if (tl) { copyText(JSON.stringify(tl), 'Timeline'); return; }
     $('copy-box').hidden = true;
-    $('copy-msg').textContent = 'A timeline needs two players. Set the opponent to the bot and play a round first.';
+    $('copy-msg').textContent = 'Needs a round against the bot';
   });
   $('copy-pos').addEventListener('click', () => copyText(JSON.stringify(player.snapshot(), null, 1), 'Position'));
 

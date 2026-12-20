@@ -17,7 +17,7 @@ const test = (name, fn) => tests.push([name, fn]);
 // The scripts review.html loads, in its order (draw.js and the page itself need a DOM and are left out).
 function pageScripts() {
   const html = fs.readFileSync(path.join(ROOT, 'review.html'), 'utf8');
-  return [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map(m => m[1])
+  return [...html.matchAll(/<script src="([^"?]+)(?:\?v=[^"]*)?"><\/script>/g)].map(m => m[1]) // ?v= is the cache-busting stamp
     .filter(src => !['draw.js', 'review.js', 'review-demo.js'].includes(src));
 }
 

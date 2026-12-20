@@ -20,9 +20,11 @@
   const WHY_PIECES = CONFIG.review.whyPieces;
   const EVAL_NAME = 'M6 fitted';
   const EVAL_VERSION = RD.evalVersion(CONFIG.evalFitted);
-  const COL = ['#2aa3cc', '#e2722c'];                  // player A, player B (validated pair on the dark background)
-  const INK = '#eef0f4', MUTED = '#a2a8b3';
-  const MARKS = { good: 'Good', bad: 'Bad', evalWrong: 'Eval is wrong here', evalRight: 'Eval is right here' };
+  const COL = ['#2aa3cc', '#e2722c'];                  // player A, player B: site.css --pa / --pb (validated pair on the dark background)
+  const INK = '#e8eaee', MUTED = '#9aa1ac', FAINT = '#6c7380', WELL = '#0b0c0f', BG = '#0f1115';
+  const WHY_SHOWN = 3;                                 // reasons shown before "Show all"
+  const WHY_REFRESH_MS = 2000;                         // during playback, Why refreshes at most this often
+  const MARKS = { good: 'Good', bad: 'Bad', evalWrong: 'Eval wrong', evalRight: 'Eval right' };
   const MARK_KEYS = { 1: 'good', 2: 'bad', 3: 'evalWrong', 4: 'evalRight' };
   const $ = id => document.getElementById(id);
   const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
@@ -33,10 +35,11 @@
   const state = {
     match: null, key: '', r: 0, round: null, cur: -1, t: 0, playing: false, speed: 1, lastTs: null,
     why: 'seven', range: null,          // range = { t0, t1 } in ms, picked on the graph
-    statsView: 'round', scope: 'move', notes: {}, storageOk: true,
+    statsView: 'round', scope: 'move', notes: {}, storageOk: true, whyAll: false,
     hideNames: false, loadSeq: 0        // loadSeq: bumped to cancel a .ttrm still being rebuilt
   };
   let rounds = [];
+  let pendingLink = null;               // { round, t } from review.html#round=..&t=.., applied to the first match opened
   const layout = [null, null];
   let sideKey = '';                     // what the side panels last showed; redrawn only when it changes
 
@@ -154,20 +157,22 @@
   function momentText(m) {
     const n = state.match.players;
     switch (m.kind) {
-      case 'spike': return `${n[m.player]}: spike, ${m.lines} lines in ${m.sends} send${m.sends === 1 ? '' : 's'}`;
-      case 'kill': return `${n[m.player]}: kill-spike, ${m.lines} lines`;
-      case 'surge': return `${n[m.player]}: surge released, ${m.amount} lines`;
+      case 'spike': return `${n[m.player]}: spike ${m.lines}`;
+      case 'kill': return `${n[m.player]}: kill-spike ${m.lines}`;
+      case 'surge': return `${n[m.player]}: surge ${m.amount}`;
       case 'allClear': return `${n[m.player]}: All Clear`;
-      case 'swing': return `Swing to ${n[m.player]}: ${n[0]} ${pct(m.fromP)} → ${pct(m.toP)} in ${secs(m.t - m.startT)} s`;
-      case 'end': return `${n[m.player]} ${{ topout: 'topped out', garbage: 'was pushed out by garbage', disconnect: 'disconnected' }[m.reason]}`;
+      case 'swing': {
+        const side = q => (m.player ? 1 - q : q);   // the gainer's chance
+        return `Swing to ${n[m.player]}: ${pct(side(m.fromP))} → ${pct(side(m.toP))}`;
+      }
+      case 'end': return `${n[m.player]} ${{ topout: 'topped out', garbage: 'pushed out', disconnect: 'disconnected' }[m.reason]}`;
       default: return '';
     }
   }
 
   // ---------- Marker shapes (graph lane, legend, moments list) ----------
 
-  const KIND_NAMES = { spike: 'Spike', kill: 'Kill-spike', surge: 'Surge release', allClear: 'All Clear', swing: 'Big eval swing', end: 'Round end', note: 'My note' };
-
+  // The shapes' meanings are listed on about.html (Graph markers).
   function shapePath(kind, x, y, s) {
     const p = new Path2D();
     if (kind === 'spike' || kind === 'kill') { p.moveTo(x, y - s); p.lineTo(x + s, y + s * 0.8); p.lineTo(x - s, y + s * 0.8); p.closePath(); }
@@ -192,7 +197,7 @@
     } else {
       const p = shapePath(kind, x, y, s);
       ctx.fillStyle = color; ctx.fill(p);
-      ctx.strokeStyle = '#0d0f13'; ctx.lineWidth = 1.5; ctx.stroke(p);
+      ctx.strokeStyle = WELL; ctx.lineWidth = 1.5; ctx.stroke(p);
       if (kind === 'kill') { ctx.strokeStyle = INK; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x, y, s + 3.5, 0, Math.PI * 2); ctx.stroke(); }
     }
     ctx.restore();
@@ -213,27 +218,35 @@
     return `<svg class="ic" viewBox="0 0 14 14" aria-hidden="true">${body}</svg>`;
   }
 
-  function renderLegend() {
-    $('legend').innerHTML = ['spike', 'kill', 'surge', 'allClear', 'swing', 'end', 'note']
-      .map(k => `<span>${shapeSvg(k, k === 'note' ? INK : MUTED)}${KIND_NAMES[k]}</span>`).join('') +
-      `<span>colour = whose moment (swing: who gained)</span>`;
-  }
-
   // ---------- Board drawing ----------
 
   // Wide: hold | meter | well | next (20.2 cells across). Compact (narrow phones): hold and next in a strip above the well.
+  // On wider screens the boards take the height left after the graph and controls, so everything fits without scrolling.
   function sizeBoard(p) {
     const cv = document.querySelector(`#p${p} canvas`);
     const w = cv.parentElement.clientWidth;
+    if (!w) return;
     const wide = w >= 300;
     const units = wide ? 20.2 : 10.9, rowsH = wide ? 22.3 : 24.7;
-    const maxH = Math.max(260, window.innerHeight * 0.6);
-    const c = Math.max(6, Math.floor(Math.min(w / units, maxH / rowsH, 30)));
+    let maxH;
+    if (window.innerWidth >= 700) {
+      const top = $('boards').getBoundingClientRect().top + window.scrollY;
+      const head = cv.previousElementSibling.offsetHeight, meta = cv.nextElementSibling.offsetHeight;
+      maxH = window.innerHeight - top - head - meta - $('below').offsetHeight - 16;
+    } else maxH = window.innerHeight * 0.55;
+    const c = Math.max(6, Math.floor(Math.min(w / units, Math.max(220, maxH) / rowsH, 30)));
     const h = Math.ceil(rowsH * c);
     const dpr = window.devicePixelRatio || 1;
     cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
     cv.style.height = h + 'px';
-    layout[p] = { cv, w, h, c, wide, ox: Math.floor((w - units * c) / 2), dpr };
+    const top = wide ? 2 * c : 4.5 * c;
+    layout[p] = { cv, w, h, c, wide, top, ox: Math.floor((w - units * c) / 2), dpr };
+    if (p === 0) {
+      // The eval bar spans the well: its top label sits just above the well, the track is the well's height.
+      const label = $('ev-b').offsetHeight;
+      $('evalbar').style.paddingTop = `${cv.previousElementSibling.offsetHeight + top - label}px`;
+      $('track').style.height = `${20 * c}px`;
+    }
   }
 
   function drawBoard(p, v) {
@@ -244,17 +257,18 @@
     ctx.setTransform(Lp.dpr, 0, 0, Lp.dpr, 0, 0);
     ctx.clearRect(0, 0, Lp.w, Lp.h);
 
-    let wellX, top, meterX, hold, next, holdCell, nextCell;
+    const top = Lp.top;
+    let wellX, meterX, hold, next, holdCell, nextCell;
     if (wide) {
-      top = 2 * c; wellX = ox + 5.4 * c; meterX = ox + 4.7 * c;
+      wellX = ox + 5.4 * c; meterX = ox + 4.7 * c;
       hold = { x: ox, y: top, w: 4.4 * c, h: 3 * c };
       next = { x: ox + 15.8 * c, y: top, w: 4.4 * c, slot: 2.7 * c, dir: 'down' };
       holdCell = nextCell = 0.9 * c;
-      ctx.fillStyle = MUTED; ctx.font = `600 ${Math.max(10, 0.6 * c)}px Inter, sans-serif`;
+      ctx.fillStyle = FAINT; ctx.font = `600 ${Math.max(10, 0.55 * c)}px Inter, sans-serif`;
       ctx.fillText('HOLD', hold.x, top - 0.35 * c);
       ctx.fillText('NEXT', next.x, top - 0.35 * c);
     } else {
-      top = 4.5 * c; wellX = ox + 0.9 * c; meterX = ox + 0.15 * c;
+      wellX = ox + 0.9 * c; meterX = ox + 0.15 * c;
       hold = { x: ox + 0.9 * c, y: 0, w: 2.3 * c, h: 2.2 * c };
       next = { x: ox + 3.4 * c, y: 0, w: 1.5 * c, slot: 1.5 * c, dir: 'right' };
       holdCell = 0.5 * c; nextCell = 0.42 * c;
@@ -285,7 +299,7 @@
 
     // Garbage meter, oldest at the bottom.
     const mw = 0.5 * c;
-    ctx.fillStyle = '#0d0f13'; ctx.fillRect(meterX, top, mw, 20 * c);
+    ctx.fillStyle = WELL; ctx.fillRect(meterX, top, mw, 20 * c);
     let y = top + 20 * c, left = 20;
     for (const g of v.queue) {
       const n = Math.min(g.lines, left);
@@ -296,9 +310,9 @@
     }
 
     if (v.ended) {
-      ctx.fillStyle = 'rgba(8,9,11,0.75)'; ctx.fillRect(wellX, top + 8 * c, 10 * c, 3 * c);
+      ctx.fillStyle = 'rgba(11,12,15,0.8)'; ctx.fillRect(wellX, top + 8 * c, 10 * c, 3 * c);
       ctx.fillStyle = INK; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.font = `700 ${Math.max(12, 1.1 * c)}px Rubik, Inter, sans-serif`;
+      ctx.font = `600 ${Math.max(12, 1.0 * c)}px Inter, sans-serif`;
       ctx.fillText(v.ended, wellX + 5 * c, top + 9.5 * c);
       ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
     }
@@ -306,9 +320,9 @@
 
   // ---------- Graph ----------
 
-  // Top padding: the "A winning" label row, then the key-moment lane (centred at LANE_Y).
-  const G = { pad: { l: 38, r: 12, t: 42, b: 36 } };
-  const LANE_Y = 29;
+  // Top padding holds the key-moment lane (centred at LANE_Y); the bottom, the time axis.
+  const G = { pad: { l: 34, r: 8, t: 22, b: 18 } };
+  const LANE_Y = 10;
 
   function sizeGraph() {
     const cv = $('graph-cv');
@@ -329,79 +343,76 @@
     return items;
   }
 
+  // The plot splits 100% between the players: player A's area from the bottom up to the line (A's chance), player B's
+  // above it. The eval bar between the boards is a slice of it at the current moment.
   function drawGraph() {
     if (!G.cv || !state.round || !G.w) return;
     const R = state.round, pts = R.ev.points, ctx = G.cv.getContext('2d');
     const x0 = G.pad.l, x1 = G.w - G.pad.r, y0 = G.pad.t, y1 = G.h - G.pad.b, mid = gy(0.5);
     ctx.setTransform(G.dpr, 0, 0, G.dpr, 0, 0);
     ctx.clearRect(0, 0, G.w, G.h);
-    ctx.fillStyle = '#0d0f13'; ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
 
-    // First 20 s band.
+    // Step line: the eval holds its value until the next placement.
+    const xEnd = gx(R.endT);
+    const line = new Path2D();
+    line.moveTo(x0, gy(pts[0].p[0]));
+    for (let k = 1; k < pts.length; k++) { const x = gx(pts[k].t); line.lineTo(x, gy(pts[k - 1].p[0])); line.lineTo(x, gy(pts[k].p[0])); }
+    line.lineTo(xEnd, gy(pts[pts.length - 1].p[0]));
+    const below = new Path2D(line); below.lineTo(xEnd, y1); below.lineTo(x0, y1); below.closePath();
+    const above = new Path2D(line); above.lineTo(xEnd, y0); above.lineTo(x0, y0); above.closePath();
+    ctx.fillStyle = WELL; ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+    ctx.save(); ctx.globalAlpha = 0.5;
+    ctx.fillStyle = COL[0]; ctx.fill(below);
+    ctx.fillStyle = COL[1]; ctx.fill(above);
+    ctx.restore();
+
+    // 50% line.
+    ctx.strokeStyle = 'rgba(255,255,255,0.28)'; ctx.lineWidth = 1; ctx.setLineDash([3, 4]);
+    ctx.beginPath(); ctx.moveTo(x0, Math.round(mid) + 0.5); ctx.lineTo(x1, Math.round(mid) + 0.5); ctx.stroke();
+    ctx.setLineDash([]);
+
+    // First 20 s: veiled, with a short label.
     const ex = gx(Math.min(EARLY_MS, R.endT));
-    ctx.fillStyle = 'rgba(255,255,255,0.07)'; ctx.fillRect(x0, y0, ex - x0, y1 - y0);
-    ctx.fillStyle = MUTED; ctx.font = '11px Inter, sans-serif';
-    if (ex - x0 > 92) { ctx.fillText('first 20 s:', x0 + 5, y1 - 18); ctx.fillText('not shown reliable', x0 + 5, y1 - 5); }
-    else if (ex - x0 > 26) ctx.fillText('20 s', x0 + 3, y1 - 5);
+    ctx.fillStyle = 'rgba(15,17,21,0.62)'; ctx.fillRect(x0, y0, ex - x0, y1 - y0);
+    ctx.fillStyle = MUTED; ctx.font = '500 11px Inter, sans-serif'; ctx.textBaseline = 'top';
+    if (ex - x0 > 104) ctx.fillText('first 20 s · unreliable', x0 + 6, y0 + 5);
+    else if (ex - x0 > 30) ctx.fillText('20 s', x0 + 4, y0 + 5);
+
+    ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.lineJoin = 'round';
+    ctx.save(); ctx.beginPath(); ctx.rect(x0, 0, ex - x0, G.h); ctx.clip(); ctx.globalAlpha = 0.45; ctx.stroke(line); ctx.restore();
+    ctx.save(); ctx.beginPath(); ctx.rect(ex, 0, x1 - ex, G.h); ctx.clip(); ctx.stroke(line); ctx.restore();
 
     // Picked range.
     if (state.range) {
       const a = gx(state.range.t0), b = gx(state.range.t1);
-      ctx.fillStyle = 'rgba(49,199,239,0.14)'; ctx.fillRect(a, y0, Math.max(2, b - a), y1 - y0);
-      ctx.strokeStyle = 'rgba(49,199,239,0.7)'; ctx.lineWidth = 1;
+      ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.fillRect(a, y0, Math.max(2, b - a), y1 - y0);
+      ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(a + 0.5, y0); ctx.lineTo(a + 0.5, y1); ctx.moveTo(b - 0.5, y0); ctx.lineTo(b - 0.5, y1); ctx.stroke();
     }
 
-    // Grid: 25 / 50 / 75%, and the y labels.
-    ctx.strokeStyle = 'rgba(255,255,255,0.07)'; ctx.lineWidth = 1;
-    for (const p of [0.25, 0.75]) { ctx.beginPath(); ctx.moveTo(x0, Math.round(gy(p)) + 0.5); ctx.lineTo(x1, Math.round(gy(p)) + 0.5); ctx.stroke(); }
-    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
-    ctx.beginPath(); ctx.moveTo(x0, Math.round(mid) + 0.5); ctx.lineTo(x1, Math.round(mid) + 0.5); ctx.stroke();
-    ctx.fillStyle = MUTED; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
-    ctx.fillText('100%', x0 - 4, y0 + 5); ctx.fillText('50%', x0 - 4, mid); ctx.fillText('100%', x0 - 4, y1 - 5);
-    ctx.textAlign = 'start';
-
+    // Left gutter: whose side is whose, and 50%. Bottom: seconds.
+    ctx.fillStyle = COL[1]; ctx.fillRect(x0 - 12, y0, 4, (y1 - y0) / 2 - 8);
+    ctx.fillStyle = COL[0]; ctx.fillRect(x0 - 12, mid + 8, 4, (y1 - y0) / 2 - 8);
+    ctx.fillStyle = FAINT; ctx.font = '11px Inter, sans-serif'; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+    ctx.fillText('50', x0 - 4, mid);
     const total = R.endT / 1000, step = total <= 60 ? 10 : total <= 180 ? 30 : 60;
     ctx.textBaseline = 'top'; ctx.textAlign = 'center';
-    for (let s = 0; s <= total; s += step) ctx.fillText(`${s}s`, clamp(gx(s * 1000), x0 + 8, x1 - 10), y1 + 4);
+    for (let s = step; s < total; s += step) ctx.fillText(`${s}s`, gx(s * 1000), y1 + 4);
     ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
 
-    // Step line: the eval holds its value until the next placement.
-    const path = new Path2D();
-    path.moveTo(x0, gy(pts[0].p[0]));
-    for (let k = 1; k < pts.length; k++) { const x = gx(pts[k].t); path.lineTo(x, gy(pts[k - 1].p[0])); path.lineTo(x, gy(pts[k].p[0])); }
-    path.lineTo(gx(R.endT), gy(pts[pts.length - 1].p[0]));
-    const area = new Path2D(path);
-    area.lineTo(gx(R.endT), mid); area.lineTo(x0, mid); area.closePath();
-    for (const [p, yA, yB] of [[0, y0, mid], [1, mid, y1]]) {
-      ctx.save(); ctx.beginPath(); ctx.rect(x0, yA, x1 - x0, yB - yA); ctx.clip();
-      ctx.fillStyle = COL[p]; ctx.globalAlpha = 0.35; ctx.fill(area); ctx.restore();
-    }
-    ctx.strokeStyle = INK; ctx.lineWidth = 2;
-    ctx.save(); ctx.beginPath(); ctx.rect(x0, 0, ex - x0, G.h); ctx.clip(); ctx.setLineDash([4, 3]); ctx.globalAlpha = 0.6; ctx.stroke(path); ctx.restore();
-    ctx.save(); ctx.beginPath(); ctx.rect(ex, 0, x1 - ex, G.h); ctx.clip(); ctx.stroke(path); ctx.restore();
-
-    // Labels outside the plot so they never cover the line.
-    const names = state.match.players;
-    ctx.font = '600 12px Inter, sans-serif'; ctx.fillStyle = INK;
-    ctx.fillText(`▲ ${names[0]} winning`, x0, 13);
-    ctx.fillText(`▼ ${names[1]} winning`, x0, y1 + 31);
-
     // Key-moment lane.
-    ctx.strokeStyle = 'rgba(255,255,255,0.08)'; ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(x0, LANE_Y + 0.5); ctx.lineTo(x1, LANE_Y + 0.5); ctx.stroke();
     for (const it of laneItems()) {
       if (it.kind === 'note' && it.t0 !== null) {
-        ctx.fillStyle = 'rgba(238,240,244,0.5)'; ctx.fillRect(gx(it.t0), LANE_Y + 7, Math.max(3, gx(it.t) - gx(it.t0)), 3);
+        ctx.fillStyle = 'rgba(232,234,238,0.45)'; ctx.fillRect(gx(it.t0), LANE_Y + 7, Math.max(3, gx(it.t) - gx(it.t0)), 2);
       }
-      drawShape(ctx, it.kind, gx(it.t), it.kind === 'note' ? LANE_Y + 8.5 : LANE_Y, it.color, it.kind === 'note' ? 4 : 5);
+      drawShape(ctx, it.kind, gx(it.t), it.kind === 'note' ? LANE_Y + 8 : LANE_Y, it.color, it.kind === 'note' ? 3.5 : 4.5);
     }
 
     // Cursor.
     const cx = gx(state.t), cp = pts[state.cur + 1].p[0];
     ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.moveTo(Math.round(cx) + 0.5, y0); ctx.lineTo(Math.round(cx) + 0.5, y1); ctx.stroke();
-    ctx.fillStyle = '#ffffff'; ctx.strokeStyle = '#0d0f13'; ctx.lineWidth = 2;
+    ctx.fillStyle = '#ffffff'; ctx.strokeStyle = BG; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(cx, gy(cp), 4.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
   }
 
@@ -428,10 +439,10 @@
       const t = gt(x), R = state.round;
       const p = R.ev.points[RD.lastAtOrBefore(R.tl.placements, t) + 1].p;
       const names = state.match.players;
-      tip.textContent = `${secs(t)} s · ${names[0]} ${pct(p[0])} · ${names[1]} ${pct(p[1])}${t < EARLY_MS ? ' (first 20 s)' : ''}`;
+      tip.textContent = `${secs(t)} s · ${names[0]} ${pct(p[0])} · ${names[1]} ${pct(p[1])}${t < EARLY_MS ? ' · first 20 s' : ''}`;
     }
-    tip.style.left = clamp(x, 110, G.w - 110) + 'px';
     tip.hidden = false;
+    tip.style.left = clamp(x, tip.offsetWidth / 2, G.w - tip.offsetWidth / 2) + 'px';
   }
 
   // ---------- Rendering (every frame) ----------
@@ -449,19 +460,19 @@
       const ended = endText(R, p);
       const falling = ended ? null : fallingAt(R, p, board);
       const el = $(`p${p}`);
+      // Only what's active: B2B, surge charge, combo.
       const badges = [];
       const b2b = rec ? rec.b2b : -1;
-      badges.push([b2b >= 0, b2b > 0 ? `B2B ×${b2b}` : b2b === 0 ? 'B2B' : 'B2B –', '']);
-      if (!rec || rec.surge !== null) { const s = rec ? rec.surge : 0; badges.push([s > 0, `Surge ${s || '–'}`, 'surge']); }
-      const combo = rec ? rec.combo : -1;
-      badges.push([combo >= 1, `Combo ${combo >= 1 ? combo : '–'}`, '']);
-      const html = badges.map(([on, text, cls]) => `<span class="badge ${cls}${on ? ' on' : ''}">${text}</span>`).join('');
+      if (b2b >= 0) badges.push([b2b > 0 ? `B2B ×${b2b}` : 'B2B', '']);
+      if (rec && rec.surge > 0) badges.push([`Surge ${rec.surge}`, 'surge']);
+      if (rec && rec.combo >= 1) badges.push([`Combo ${rec.combo}`, '']);
+      const html = badges.map(([text, cls]) => `<span class="${cls}">${text}</span>`).join('');
       const be = el.querySelector('.badges');
       if (be.innerHTML !== html) be.innerHTML = html;
       const cap = el.querySelector('.caption');
       const capText = rec ? captionFor(R, j) : '';
       if (cap.textContent !== capText) cap.textContent = capText;
-      cap.classList.toggle('now', j === i && i >= 0);
+      cap.classList.toggle('cur', j === i && i >= 0);
       // While stepping, outline the piece that just locked (its cells moved up if garbage came in under it).
       const outline = !state.playing && j === i && rec && rec.lines === 0 ? rec.cells.map(([x, y]) => [x, y - rec.garbageIn]) : null;
       // Hold and next: the path says after a hold swap (and at the start); otherwise the queue the falling piece's
@@ -474,50 +485,71 @@
       drawBoard(p, { board, hold, next, queue: pos.players[p].queue, frame, outline, ended, falling });
     }
 
+    // Eval bar: player A fills from the bottom, B from the top (a slice of the graph at this moment).
     const p0 = R.ev.points[i + 1].p[0];
-    const names = state.match.players;
-    $('win-a').textContent = `${names[0]} ${pct(p0)}`;
-    $('win-b').textContent = `${pct(1 - p0)} ${names[1]}`;
-    $('fa').style.width = `${100 * p0}%`;
-    $('fb').style.width = `${100 * (1 - p0)}%`;
-    const early = state.t < EARLY_MS;
-    $('winbar').classList.toggle('early', early);
-    $('early-note').hidden = !early;
+    $('fa').style.height = `${100 * p0}%`;
+    $('fb').style.height = `${100 * (1 - p0)}%`;
+    $('ev-a').textContent = pct(p0);
+    $('ev-b').textContent = pct(1 - p0);
+    $('evalbar').classList.toggle('early', state.t < EARLY_MS);
 
     drawGraph();
 
-    const r = i >= 0 ? ps[i] : null;
-    $('readout').innerHTML = `<b>${secs(state.t)} s</b> / ${secs(R.endT)} s` +
-      (r ? ` · #${r.n} ${escapeHtml(names[r.player])} ${r.piece}` : ' · round start');
-    $('b-play').textContent = state.playing ? '⏸' : '▶';
+    $('readout').innerHTML = `<b>${secs(state.t)}</b> / ${secs(R.endT)} s`;
+    $('b-play').textContent = state.playing ? '❚❚' : '▶';
     $('b-play').setAttribute('aria-label', state.playing ? 'Pause' : 'Play');
     renderSide();
   }
 
-  // Side panels change only with the piece, round, range or mode, not every frame.
+  // Side panels change only with the piece, round, range or mode, not every frame. While playing, Why refreshes at
+  // most every WHY_REFRESH_MS so it can be read; paused, it updates at once.
+  let whyAt = 0, whyStale = false;
   function renderSide(force) {
     const k = [state.r, state.cur, state.why, state.range && state.range.t0, state.range && state.range.t1, state.scope, state.statsView].join('|');
-    if (!force && k === sideKey) return;
-    sideKey = k;
-    renderWhy();
-    renderMomentsHere();
-    renderNoteForm();
+    if (force || k !== sideKey) {
+      sideKey = k;
+      renderNow();
+      renderMomentsHere();
+      renderNoteForm();
+      whyStale = true;
+    }
+    if (whyStale && (force || !state.playing || performance.now() - whyAt >= WHY_REFRESH_MS)) {
+      renderWhy();
+      whyAt = performance.now();
+      whyStale = false;
+    }
+  }
+
+  // ---------- Right now: the four terms as two-sided bars (player A to the left, B to the right) ----------
+
+  function renderNow() {
+    const names = state.match.players;
+    const now = state.round.ev.points[state.cur + 1];
+    $('terms').innerHTML = X.termSummary(now).map(t => {
+      const v = t.lines, side = v >= 0 ? 0 : 1, even = Math.abs(v) < 0.05;
+      const f = even ? 0 : Math.min(1, Math.abs(v) / 10) * 50;
+      const bar = side === 0 ? `left:${50 - f}%;width:${f}%` : `left:50%;width:${f}%`;
+      const tip = even ? 'even' : `${signed(Math.abs(v))} lines for ${names[side]}`;
+      return `<div class="term" title="${escapeHtml(`${t.label}: ${tip}`)}"><span>${escapeHtml(t.label)}</span>` +
+        `<span class="tbar"><i class="${side ? 'b' : 'a'}" style="${bar}"></i></span>` +
+        `<span class="tv ${even ? 'even' : side ? 'b' : 'a'}">${even ? 'even' : signed(Math.abs(v))}</span></div>`;
+    }).join('');
   }
 
   // ---------- Why the odds moved ----------
 
-  // The two eval points to compare, and a description, for the current mode.
+  // The two eval points to compare, and a short description, for the current mode.
   function whyPoints() {
     const R = state.round, pts = R.ev.points, ps = R.tl.placements, i = state.cur, names = state.match.players;
     if (state.why === 'range') {
-      if (!state.range) return { none: 'Drag across the graph to pick a range.' };
+      if (!state.range) return { none: 'Drag on the graph to pick a range' };
       const a = RD.lastAtOrBefore(ps, state.range.t0), b = RD.lastAtOrBefore(ps, state.range.t1);
-      if (a === b) return { none: 'No piece was placed in that range.' };
+      if (a === b) return { none: 'No pieces in that range' };
       return { a: pts[a + 1], b: pts[b + 1], desc: `${secs(state.range.t0)}–${secs(state.range.t1)} s`, startT: state.range.t0 };
     }
-    if (i < 0) return { none: 'Step to a piece to see what changed.' };
+    if (i < 0) return { none: 'Step to a piece' };
     if (state.why === 'last') {
-      return { a: pts[i], b: pts[i + 1], desc: `${names[ps[i].player]}'s piece #${ps[i].n} (${ps[i].piece})`, startT: ps[i].t };
+      return { a: pts[i], b: pts[i + 1], desc: `${names[ps[i].player]} · piece #${ps[i].n} ${ps[i].piece}`, startT: ps[i].t };
     }
     // That player's last WHY_PIECES pieces, up to the current one.
     const p = ps[i].player;
@@ -528,47 +560,88 @@
       if (k < 0) break;
       j0 = k; count++;
     }
-    return { a: pts[j0], b: pts[i + 1], desc: `${names[p]}'s last ${count} piece${count === 1 ? '' : 's'} (${secs(ps[i].t - (j0 ? ps[j0 - 1].t : 0))} s)`, startT: j0 ? ps[j0 - 1].t : 0 };
+    const t0 = j0 ? ps[j0 - 1].t : 0;
+    return { a: pts[j0], b: pts[i + 1], desc: `${names[p]} · last ${count} piece${count === 1 ? '' : 's'} · ${secs(ps[i].t - t0)} s`, startT: t0 };
+  }
+
+  // A few words for what changed on one player's board for one eval part, or null if nothing did.
+  // released: surge lines that player released inside the window (the charge can rise and be spent between the points).
+  function shortChange(part, x, y, released) {
+    const arrow = (u, v) => `${u} → ${v}`;
+    switch (part) {
+      case 'space':
+        if (x.safeRows !== y.safeRows) return `Room ${arrow(x.safeRows, y.safeRows)}`;
+        if (x.incoming !== y.incoming) return `Incoming ${arrow(x.incoming, y.incoming)}`;
+        return x.height !== y.height ? `Stack ${arrow(x.height, y.height)}` : null;
+      case 'dirtyRows': return x.dirtyRows === y.dirtyRows ? null : `Hole rows ${arrow(x.dirtyRows, y.dirtyRows)}`;
+      case 'bumpiness': return x.bumpiness === y.bumpiness ? null : `Bumpiness ${arrow(x.bumpiness, y.bumpiness)}`;
+      case 'surge':
+        if (released > 0) return `Surge sent ${released}`;
+        return (x.surge || 0) === (y.surge || 0) ? null : `Surge ${arrow(x.surge || 0, y.surge || 0)}`;
+      case 'b2b':
+        if ((x.b2b >= 0) === (y.b2b >= 0)) return null;
+        return y.b2b >= 0 ? 'B2B on' : 'B2B broken';
+      case 'combo': {
+        const u = Math.max(0, x.combo), v = Math.max(0, y.combo);
+        return u === v ? null : v === 0 ? 'Combo ended' : `Combo ${v}`;
+      }
+      case 'wellRows': return x.wellRows === y.wellRows ? null : `Well ${arrow(x.wellRows, y.wellRows)}`;
+      case 'ready':
+        if (x.ready === y.ready) return null;
+        return y.ready ? `${y.ready === 'tsd' ? 'TSD' : 'Quad'} ready` : `${x.ready === 'tsd' ? 'TSD' : 'Quad'} gone`;
+      case 'pace': return x.recentOutput === y.recentOutput ? null : `Last 10 s ${arrow(x.recentOutput, y.recentOutput)}`;
+      case 'netGarbage': return x.attack === y.attack ? null : `Attack ${arrow(x.attack, y.attack)}`;
+      default: return null;
+    }
+  }
+
+  function whyRow(it, a, b, released) {
+    const bits = [0, 1].map(p => {
+      const t = shortChange(it.part, a.players[p], b.players[p], released[p]);
+      return t ? `<span class="chip ${p ? 'b' : 'a'}"></span>${escapeHtml(t)}` : null;
+    }).filter(Boolean);
+    const text = bits.length ? bits.join('<span class="sep">·</span>') : escapeHtml(it.label);
+    return `<li title="${escapeHtml(it.text)}"><span class="r">${text}</span><span class="amt ${it.favours ? 'b' : 'a'}">${signed(Math.abs(it.lines))}</span></li>`;
   }
 
   function renderWhy() {
     const names = state.match.players;
     document.querySelectorAll('[data-why]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.why === state.why)));
-    $('why-hint').hidden = state.why !== 'range';
     const w = whyPoints();
     const body = $('why-body');
-    if (w.none) body.innerHTML = `<p class="note">${escapeHtml(w.none)}</p>`;
-    else {
-      const ex = X.explainChange(w.a, w.b, names, E.FITTED, state.round.tl.placements);
-      const dPts = Math.round(100 * w.b.p[0]) - Math.round(100 * w.a.p[0]);
-      let html = `<div class="why-head">Over ${escapeHtml(w.desc)}: ${escapeHtml(names[0])} ${pct(w.a.p[0])} → ${pct(w.b.p[0])} (${dPts >= 0 ? '+' : '−'}${Math.abs(dPts)} points)</div>`;
-      if (w.startT < EARLY_MS) html += '<p class="note">This starts in the first 20 s, where the eval isn\'t shown to be reliable.</p>';
-      if (!ex.items.length) html += '<p class="note">Nothing moved by much.</p>';
-      else {
-        html += '<ul class="why-list">' + ex.items.map(it =>
-          `<li><span class="dot ${it.favours ? 'b' : 'a'}" style="margin-top:6px"></span><span><b>${escapeHtml(it.label)}.</b> ${escapeHtml(it.text)}</span>` +
-          `<span class="amt">${signed(Math.abs(it.lines))} lines for ${escapeHtml(names[it.favours])}</span></li>`).join('') + '</ul>';
-      }
-      if (Math.abs(ex.small) >= 0.05) html += `<p class="note">Smaller changes add up to ${signed(Math.abs(ex.small))} lines for ${escapeHtml(names[ex.small > 0 ? 0 : 1])}.</p>`;
-      body.innerHTML = html;
-    }
-    const now = state.round.ev.points[state.cur + 1];
-    $('terms').innerHTML = X.termSummary(now).map(t => {
-      const f = Math.min(1, Math.abs(t.lines) / 10) * 50;
-      const side = t.lines >= 0 ? 0 : 1;
-      const bar = t.lines >= 0 ? `left:calc(50% - ${f}%);width:${f}%` : `left:50%;width:${f}%`;
-      const who = Math.abs(t.lines) < 0.05 ? 'even' : `${signed(Math.abs(t.lines))} for ${escapeHtml(names[side])}`;
-      return `<div class="term"><span>${escapeHtml(t.label)}</span><span class="tbar" title="${escapeHtml(names[0])} ← → ${escapeHtml(names[1])}"><i style="${bar};background:${COL[side]}"></i></span><span class="tv">${who}</span></div>`;
-    }).join('') + `<p class="note" style="margin:0">Bars: ${escapeHtml(names[0])} to the left, ${escapeHtml(names[1])} to the right.</p>`;
+    if (w.none) { body.innerHTML = `<p class="empty-note">${escapeHtml(w.none)}</p>`; return; }
+    const ps = state.round.tl.placements;
+    const ex = X.explainChange(w.a, w.b, names, E.FITTED, ps);
+    // Surge each player released between the two points.
+    const released = [0, 0];
+    for (let k = (w.a.i == null ? 0 : w.a.i + 1); k <= (w.b.i == null ? -1 : w.b.i); k++) released[ps[k].player] += ps[k].surgeReleased || 0;
+
+    const dA = Math.round(100 * w.b.p[0]) - Math.round(100 * w.a.p[0]);
+    const g = dA >= 0 ? 0 : 1;                     // who gained; shown from their side
+    const from = g ? 1 - w.a.p[0] : w.a.p[0], to = g ? 1 - w.b.p[0] : w.b.p[0];
+    const early = w.startT < EARLY_MS ? '<span class="early-tag" title="The eval isn\'t shown to be reliable in the first 20 s">first 20 s</span>' : '';
+    let html = `<div class="why-top"><div class="why-ctx">${escapeHtml(w.desc)}${early}</div><div class="why-total">` +
+      (dA === 0 ? `<span class="big">±0</span><span class="from">${pct(w.b.p[0])} ${escapeHtml(names[0])}</span>`
+        : `<span class="big ${g ? 'b' : 'a'}">+${Math.abs(dA)}</span><span class="from">${escapeHtml(names[g])} ${pct(from)} → ${pct(to)}</span>`) +
+      '</div></div>';
+
+    const rows = ex.items.map(it => whyRow(it, w.a, w.b, released));
+    if (Math.abs(ex.small) >= 0.05) rows.push(`<li class="small"><span class="r">Small changes</span><span class="amt ${ex.small > 0 ? 'a' : 'b'}">${signed(Math.abs(ex.small))}</span></li>`);
+    const more = rows.length - WHY_SHOWN;
+    html += `<div class="why-box${state.whyAll ? ' all' : ''}">` +
+      (rows.length ? `<ol class="why-list">${(state.whyAll ? rows : rows.slice(0, WHY_SHOWN)).join('')}</ol>` : '<p class="empty-note">Nothing moved much</p>') + '</div>';
+    html += `<button type="button" class="btn-quiet why-more" id="why-more"${more > 0 ? '' : ' style="visibility:hidden"'}>${state.whyAll ? 'Show less' : `Show all (${rows.length})`}</button>`;
+    body.innerHTML = html;
+    $('why-more').addEventListener('click', () => { state.whyAll = !state.whyAll; renderWhy(); });
   }
 
   // ---------- Key moments ----------
 
   function renderMoments() {
     const R = state.round, list = $('moments');
-    if (!R.moments.length) { list.innerHTML = '<li class="note">No key moments in this round.</li>'; return; }
+    if (!R.moments.length) { list.innerHTML = '<li class="empty-note">No key moments</li>'; return; }
     list.innerHTML = R.moments.map((m, k) =>
-      `<li><button type="button" data-moment="${k}"><span class="tm">${secs(m.t)} s</span>${shapeSvg(m.kind, COL[m.player])}<span>${escapeHtml(momentText(m))}</span></button></li>`).join('');
+      `<li><button type="button" data-moment="${k}"><span class="tm">${secs(m.t)}s</span>${shapeSvg(m.kind, COL[m.player])}<span class="tx">${escapeHtml(momentText(m))}</span></button></li>`).join('');
     list.querySelectorAll('button').forEach(b => b.addEventListener('click', () => goMoment(R.moments[Number(b.dataset.moment)])));
     renderMomentsHere();
   }
@@ -615,13 +688,10 @@
     const left = state.match.rounds.length - shown.length;
     if (match && !state.matchStats) state.matchStats = S.matchStats(shown);
     const st = match ? state.matchStats : state.round.stats;
-    $('stats-title').textContent = match ? `Whole match (${shown.length} round${shown.length === 1 ? '' : 's'}${left ? `; ${left} left out, see the warning` : ''})` : `Round ${state.r + 1}`;
     $('stats-table').innerHTML =
-      `<thead><tr><th></th><th>${escapeHtml(names[0])}</th><th>${escapeHtml(names[1])}</th></tr></thead><tbody>` +
+      `<thead><tr><th></th><th class="a">${escapeHtml(names[0])}</th><th class="b">${escapeHtml(names[1])}</th></tr></thead><tbody>` +
       (match ? MATCH_ROWS : ROUND_ROWS).map(([k, f]) => `<tr><td>${k}</td><td>${f(st[0])}</td><td>${f(st[1])}</td></tr>`).join('') + '</tbody>';
-    $('stats-note').textContent = match
-      ? 'Totals over every round; rates use each player\'s total time, the way TETR.IO\'s match stats do.'
-      : 'Rates use each player\'s own time in the round, as TETR.IO does.';
+    $('stats-note').textContent = match ? `${shown.length} round${shown.length === 1 ? '' : 's'}${left ? ` · ${left} hidden (failed checks)` : ''}` : `Round ${state.r + 1}`;
   }
 
   // ---------- Notes ----------
@@ -658,9 +728,9 @@
 
   function targetText(tg) {
     const names = state.match.players;
-    if (!tg) return state.scope === 'range' ? 'Pick a range on the graph first (Why tab → Range, or Shift-drag).' : 'Step to a piece first.';
-    if (tg.scope === 'range') return `Round ${state.r + 1}, ${secs(tg.range.t0)}–${secs(tg.range.t1)} s`;
-    return `Round ${state.r + 1}, ${names[tg.move.player]}'s piece #${tg.move.n} (${tg.move.piece}) at ${secs(tg.move.t)} s`;
+    if (!tg) return state.scope === 'range' ? 'Shift-drag on the graph to pick a range' : 'Step to a piece';
+    if (tg.scope === 'range') return `Round ${state.r + 1} · ${secs(tg.range.t0)}–${secs(tg.range.t1)} s`;
+    return `Round ${state.r + 1} · ${names[tg.move.player]} #${tg.move.n} ${tg.move.piece} · ${secs(tg.move.t)} s`;
   }
 
   function noteSummary(n) {
@@ -675,7 +745,7 @@
     if (!tg) { $('note-status').textContent = targetText(null); return; }
     const old = state.notes[tg.id];
     const mark = fields.mark || (old && old.mark);
-    if (!mark) { $('note-status').textContent = 'Pick a mark first.'; return; }
+    if (!mark) { $('note-status').textContent = 'Pick a mark first'; return; }
     const R = state.round, pts = R.ev.points;
     const end = pts[tg.i + 1];
     const n = {
@@ -691,7 +761,7 @@
     if (tg.scope === 'range') n.range = tg.range; else n.move = tg.move;
     state.notes[tg.id] = n;
     saveNotes();
-    $('note-status').textContent = state.storageOk ? 'Saved.' : 'Couldn\'t save in this browser; use Export to keep your notes.';
+    $('note-status').textContent = state.storageOk ? 'Saved' : 'Not saved in this browser: use Export';
     renderNoteForm(true);
     renderNotesList();
     drawGraph();
@@ -723,11 +793,11 @@
 
   function renderNotesList() {
     const all = Object.values(state.notes).sort((a, b) => a.round - b.round || noteT(a) - noteT(b));
-    $('notes-count').textContent = `All notes for this match (${all.length})`;
+    $('notes-count').textContent = `Notes · ${all.length}`;
     $('notes-list').innerHTML = all.map(n =>
-      `<li><span><b>${escapeHtml(MARKS[n.mark])}</b> <span class="meta">· Round ${n.round} · ${escapeHtml(noteSummary(n).split(' · ')[1])}</span></span>` +
+      `<li><span><b>${escapeHtml(MARKS[n.mark])}</b> <span class="meta">R${n.round} · ${escapeHtml(noteSummary(n).split(' · ')[1])}</span></span>` +
       `<span><button type="button" data-go="${escapeHtml(n.id)}">Go</button> <button type="button" data-del="${escapeHtml(n.id)}" aria-label="Delete note">✕</button></span>` +
-      (n.text ? `<span class="txt">${escapeHtml(n.text)}</span>` : '') + '</li>').join('') || '<li class="note">No notes yet.</li>';
+      (n.text ? `<span class="txt">${escapeHtml(n.text)}</span>` : '') + '</li>').join('') || '<li class="empty-note">None yet</li>';
     $('notes-list').querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', () => goNote(state.notes[b.dataset.go])));
     $('notes-list').querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', () => deleteNote(b.dataset.del)));
   }
@@ -781,7 +851,7 @@
       let data;
       try { data = JSON.parse(fr.result); } catch (e) { $('note-status').textContent = `${file.name} isn't a JSON file.`; return; }
       if (!data || data.format !== 'stacklab-review-notes' || !Array.isArray(data.notes)) { $('note-status').textContent = 'Not a Stack lab notes file.'; return; }
-      if (data.matchKey !== state.key) { $('note-status').textContent = 'Those notes are for a different match. Open that match first.'; return; }
+      if (data.matchKey !== state.key) { $('note-status').textContent = 'Those notes are for another match'; return; }
       let added = 0, updated = 0;
       for (const n of data.notes) {
         if (!validNote(n)) continue;
@@ -790,7 +860,7 @@
         else if ((n.savedAt || '') > (old.savedAt || '')) { state.notes[n.id] = n; updated++; }
       }
       saveNotes();
-      $('note-status').textContent = `Imported: ${added} new, ${updated} updated.`;
+      $('note-status').textContent = `Imported ${added} new, ${updated} updated`;
       renderNoteForm(true); renderNotesList(); drawGraph();
     };
     fr.readAsText(file);
@@ -875,7 +945,7 @@
 
   function renderRounds() {
     const box = $('rounds'), m = state.match;
-    box.innerHTML = '<span class="label">Round:</span>';
+    box.replaceChildren();
     const wins = [0, 0];
     m.rounds.forEach((tl, k) => {
       // The winner as the replay records it, also for a round that failed its checks.
@@ -884,30 +954,29 @@
       const b = document.createElement('button');
       b.type = 'button';
       b.setAttribute('aria-pressed', String(k === state.r));
-      const who = winner === 0 ? 'a' : winner === 1 ? 'b' : '';
-      b.innerHTML = tl ? `<span class="dot ${who}"></span>${k + 1}` : `<span class="dot x" aria-hidden="true">!</span>${k + 1}`;
-      b.title = (winner === 0 || winner === 1 ? `Round ${k + 1}: won by ${m.players[winner]}` : `Round ${k + 1}: no result`) +
-        (tl ? '' : ' (not shown: it failed its checks)');
+      b.innerHTML = tl ? `<span class="chip ${winner === 0 ? 'a' : winner === 1 ? 'b' : ''}"></span>${k + 1}` : `<span class="x" aria-hidden="true">!</span>${k + 1}`;
+      b.title = (winner === 0 || winner === 1 ? `Round ${k + 1}: ${m.players[winner]}` : `Round ${k + 1}: no result`) +
+        (tl ? '' : ' (hidden: failed its checks)');
       b.setAttribute('aria-label', b.title);
       b.addEventListener('click', () => selectRound(k));
       box.appendChild(b);
     });
-    const score = document.createElement('span');
-    score.className = 'score';
-    score.innerHTML = `Match: ${escapeHtml(m.players[0])} <b>${wins[0]} – ${wins[1]}</b> ${escapeHtml(m.players[1])}`;
-    box.appendChild(score);
+    $('title').innerHTML = `<span class="pa">${escapeHtml(m.players[0])}</span><span class="sc">${wins[0]} – ${wins[1]}</span><span class="pb">${escapeHtml(m.players[1])}</span>`;
   }
 
   // ---------- Loading ----------
 
+  // Messages sit above the boards, so the boards are resized to keep everything on screen.
   function showError(msg) {
     const el = $('error');
     el.textContent = msg;
     el.hidden = !msg;
+    if (state.round) resize();
   }
   function showWarnings(list) {
     $('warn').textContent = list.join(' ');
     $('warn').hidden = !list.length;
+    if (state.round) resize();
   }
 
   // Text from a file (names, titles, file names): no control or invisible formatting characters (which could reorder
@@ -927,18 +996,19 @@
     const generated = m.rawTitle === `${m.rawPlayers[0]} vs ${m.rawPlayers[1]}`;
     const mentions = m.realPlayers.some(n => n && String(m.rawTitle || '').toLowerCase().includes(n.toLowerCase()));
     m.title = generated ? `${m.players[0]} vs ${m.players[1]}` : (state.hideNames && mentions ? 'Match review' : cleanText(m.rawTitle, 80));
-    $('title').textContent = m.title || 'Match review';
-    document.title = `${m.title || 'Match review'} · Stack lab`;
+    document.title = `${m.title || 'Match review'} · Stack Labs`;
     const noPaths = m.rounds.every(tl => !tl || tl.placements.every(r => !r.path));
     const failed = m.rounds.filter(tl => !tl).length;
-    $('file-info').textContent = [state.hideNames ? null : m.fileLabel, m.date ? cleanText(m.date, 20) : null, `${m.rounds.length} round${m.rounds.length === 1 ? '' : 's'}`,
-      failed ? `${failed} not shown (failed checks)` : null,
-      m.anonymized ? 'names removed' : state.hideNames ? 'names hidden' : null,
-      noPaths ? 'no falling pieces (made before they were recorded; convert it again)' : null].filter(Boolean).join(' · ');
+    // The title line shows the score; this line only what isn't shown elsewhere.
+    $('match-sub').textContent = [generated ? null : m.title, m.date ? cleanText(m.date, 20) : null,
+      failed ? `${failed} round${failed === 1 ? '' : 's'} hidden` : null,
+      noPaths ? 'no falling pieces (old file: convert it again)' : null].filter(Boolean).join(' · ');
     m.players.forEach((name, p) => {
       $(`p${p}`).querySelector('.nm').textContent = name;
       $(`p${p}`).querySelector('canvas').setAttribute('aria-label', `${name}'s board`);
     });
+    $('now-a').textContent = m.players[0];
+    $('now-b').textContent = m.players[1];
   }
 
   function toggleNames() {
@@ -973,10 +1043,21 @@
     rounds = [];
     loadNotes();
     applyNames();
+    $('empty').hidden = true;
+    $('loaded').hidden = false;
+    document.body.classList.add('loaded');
     state.r = 0;
     selectRound(0);
     renderNotesList();
-    if (!state.storageOk) $('note-status').textContent = 'This browser won\'t store notes; use Export to keep them.';
+    if (!state.storageOk) $('note-status').textContent = 'Not saved in this browser: use Export';
+    resize();
+    // A link to a moment (review.html#round=2&t=45) applies to the first match opened.
+    if (pendingLink) {
+      const { round, t } = pendingLink;
+      pendingLink = null;
+      if (round) selectRound(round - 1);
+      if (state.round && t !== null) seekTime(t * 1000);
+    }
     return true;
   }
 
@@ -985,7 +1066,7 @@
     $('progress').hidden = true;
     showWarnings([]);
     if (window.STACKLAB_REVIEW_DEMO) loadMatch(window.STACKLAB_REVIEW_DEMO, 'built-in demo');
-    else showError('The demo file (review-demo.js) is missing. Open a replay instead.');
+    else showError('The demo file (review-demo.js) is missing.');
   }
 
   function showProgress(text, frac) {
@@ -1000,10 +1081,10 @@
     const label = cleanText(name, 60);
     showError('');
     showWarnings([]);
-    showProgress(`Rebuilding ${label} from its inputs…`, 0);
+    showProgress(`Rebuilding ${label}…`, 0);
     BR.runReview(json, {
       isCancelled: () => seq !== state.loadSeq,
-      onProgress: p => showProgress(`Rebuilding and checking round ${p.round + 1} of ${p.rounds}…`, p.done / p.total)
+      onProgress: p => showProgress(`Checking round ${p.round + 1} of ${p.rounds}…`, p.done / p.total)
     }).then(res => {
       if (res.cancelled || seq !== state.loadSeq) return;
       $('progress').hidden = true;
@@ -1016,7 +1097,7 @@
       const warnings = res.warnings.slice();
       if (res.failed.length) {
         const which = res.failed.map(f => f.round).join(', ');
-        warnings.push(`Round${res.failed.length === 1 ? '' : 's'} ${which} couldn't be checked against the replay's own results, so ${res.failed.length === 1 ? "it isn't" : "they aren't"} shown (marked ! below).`);
+        warnings.push(`Round${res.failed.length === 1 ? '' : 's'} ${which} didn't match the replay's own results, so ${res.failed.length === 1 ? "it's" : "they're"} hidden (marked !).`);
       }
       if (loadMatch(res.file, name, { failed: res.failed, winners: res.winners, roundCount: res.winners.length })) showWarnings(warnings);
     }).catch(e => {
@@ -1064,17 +1145,20 @@
   function init() {
     $('open-btn').addEventListener('click', () => $('file-input').click());
     $('file-input').addEventListener('change', e => { readFile(e.target.files[0]); e.target.value = ''; });
+    $('open-zone').addEventListener('click', () => $('file-input').click());
     $('demo-btn').addEventListener('click', loadDemo);
     $('names-btn').addEventListener('click', toggleNames);
     $('progress-cancel').addEventListener('click', () => { state.loadSeq++; $('progress').hidden = true; });
     try { state.hideNames = localStorage.getItem(HIDE_KEY) === '1'; } catch (e) { /* no storage: names shown */ }
 
     let dragDepth = 0;
-    window.addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; $('drop').hidden = false; });
-    window.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; $('drop').hidden = true; } });
+    // Before a file is loaded the big drop area lights up; after, a full-page overlay shows.
+    const dragging = on => { if (state.match) $('drop').hidden = !on; else $('open-zone').classList.toggle('over', on); };
+    window.addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; dragging(true); });
+    window.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; dragging(false); } });
     window.addEventListener('dragover', e => e.preventDefault());
     window.addEventListener('drop', e => {
-      e.preventDefault(); dragDepth = 0; $('drop').hidden = true;
+      e.preventDefault(); dragDepth = 0; dragging(false);
       readFile(e.dataTransfer.files[0]);
     });
 
@@ -1121,10 +1205,10 @@
     cv.addEventListener('pointerleave', () => { if (!drag) $('tip').hidden = true; });
 
     document.querySelectorAll('[role=tab]').forEach(b => b.addEventListener('click', () => {
-      document.querySelectorAll('[role=tab]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+      document.querySelectorAll('[role=tab]').forEach(x => x.setAttribute('aria-selected', String(x === b)));
       document.querySelectorAll('[data-panel]').forEach(p => { p.hidden = p.dataset.panel !== b.dataset.tab; });
     }));
-    document.querySelectorAll('[data-why]').forEach(b => b.addEventListener('click', () => { state.why = b.dataset.why; render(); }));
+    document.querySelectorAll('[data-why]').forEach(b => b.addEventListener('click', () => { state.why = b.dataset.why; render(); renderSide(true); }));
     document.querySelectorAll('[data-stats]').forEach(b => b.addEventListener('click', () => { state.statsView = b.dataset.stats; renderStats(); }));
     document.querySelectorAll('[data-scope]').forEach(b => b.addEventListener('click', () => { state.scope = b.dataset.scope; renderSide(true); }));
     document.querySelectorAll('[data-mark]').forEach(b => b.addEventListener('click', () => saveNote({ mark: b.dataset.mark, text: $('note-text').value })));
@@ -1155,10 +1239,12 @@
       else if (MARK_KEYS[k]) saveNote({ mark: MARK_KEYS[k] });
     });
 
-    // Optional link to a moment: review.html#round=2&t=45 (t in seconds).
+    // Optional link to a moment: review.html#round=2&t=45 (t in seconds), for the first match opened. #demo opens the demo.
     const hash = new URLSearchParams(location.hash.slice(1));
-    $('eval-name').textContent = `${EVAL_NAME} weights, version ${EVAL_VERSION}`;
-    renderLegend();
+    if (hash.has('round') || hash.has('t')) {
+      const num = k => (hash.has(k) && Number.isFinite(Number(hash.get(k))) ? Number(hash.get(k)) : null);
+      pendingLink = { round: num('round'), t: num('t') };
+    }
 
     // Only width changes matter: the canvases set their own height, which would otherwise re-trigger this.
     let lastWidths = '';
@@ -1170,10 +1256,7 @@
     window.addEventListener('resize', checkSize);
     ro.observe(document.querySelector('.boards'));
     ro.observe($('graph'));
-    sizeBoard(0); sizeBoard(1); sizeGraph();
-    loadDemo();
-    if (state.match && hash.has('round')) selectRound(Number(hash.get('round')) - 1);
-    if (state.round && hash.has('t')) seekTime(Number(hash.get('t')) * 1000);
+    if (hash.has('demo')) loadDemo();
   }
 
   init();
