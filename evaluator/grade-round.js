@@ -1,5 +1,6 @@
 /* Grades one round of a replay and prints the grades.
-   Usage: node evaluator/grade-round.js <file.ttrm> [round] [--json] [--workers N] [--all]
+   Usage: node evaluator/grade-round.js <file.ttrm> [round] [--json] [--workers N] [--all] [--old]
+     --old: the grader before the move-choice fix (config.js gradingOld); the default is Two judges at 1 placement.
      round: 1-based (default 1). --json: print the full result as JSON instead of the table.
      --workers N: worker threads (default: logical cores - 2, at most 16; 0 = this process only).
      --all: also list placements that weren't graded (first 20 s, lost, forced).
@@ -81,14 +82,16 @@ async function main(argv) {
   const workers = wi >= 0 ? Number(argv[wi + 1]) : P.defaultWorkers();
   const args = argv.filter((a, k) => !a.startsWith('--') && !(wi >= 0 && k === wi + 1));
   if (!args[0]) {
-    console.error('usage: node evaluator/grade-round.js <file.ttrm> [round] [--json] [--workers N] [--all]');
+    console.error('usage: node evaluator/grade-round.js <file.ttrm> [round] [--json] [--workers N] [--all] [--old]');
     process.exit(1);
   }
   const json = JSON.parse(fs.readFileSync(args[0], 'utf8'));
   const rounds = json.replay.rounds.length;
   const round = args[1] ? Number(args[1]) : 1;
   if (!Number.isInteger(round) || round < 1 || round > rounds) { console.error(`round must be 1..${rounds}`); process.exit(1); }
-  const { out, seconds, graded } = await gradeFileRound(args[0], round - 1, { workers });
+  // --old: the grader before the move-choice fix (config.js gradingOld); the default is Two judges.
+  const opts = flag('--old') ? { grading: require('./config.js').gradingOld } : {};
+  const { out, seconds, graded } = await gradeFileRound(args[0], round - 1, { workers, opts });
   if (flag('--json')) console.log(JSON.stringify(out, null, 2));
   else console.log(formatRound(out, flag('--all')));
   console.log(`\n${out.placements.length} placements, ${graded} searched (after 20 s), ${seconds.toFixed(1)} s with ${workers} worker${workers === 1 ? '' : 's'}` +

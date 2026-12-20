@@ -2,7 +2,10 @@
    Usage:
      node evaluator/check-grades.js learning   [--workers N]   6 learning matches (seeded, at most 2 with me)
      node evaluator/check-grades.js prediction [--workers N] [--again]   the one-time prediction run on final + top
-     node evaluator/check-grades.js report learning|prediction   reprint the report from saved results only
+     node evaluator/check-grades.js blind2     [--workers N]   the second blind review's sample: a seeded half of each
+       player's placements after 20 s, per round, in the 18 learning matches outside the learning run; then
+       node evaluator/blind-review.js make2
+     node evaluator/check-grades.js report learning|prediction|blind2   reprint the report from saved results only
 
    - Results are saved after each match in replays/m4-runs/ (gitignored). A stopped run picks up where it left off:
      finished matches are never graded again. Progress and time left are printed as it goes.
@@ -34,6 +37,7 @@ const CODE_FILES = ['evaluator/grade.js', 'evaluator/grade-pool.js', 'evaluator/
   'evaluator/moves.js', 'evaluator/adapters/ttrm.js', 'evaluator/timeline.js', 'evaluator/stats.js', 'evaluator/policy.js', 'package.json', 'package-lock.json'];
 const LEARNING = { salt: 'stack-lab-m4-learning-1', matches: 6, maxWithYou: 2 };
 const PREDICTION = { salt: 'stack-lab-m4-prediction-1', share: 1 / 3 };
+const BLIND2 = { salt: 'stack-lab-m4-blind2-sample-1', share: 1 / 2 };
 const BLOCK = 10;                 // placements per worker task
 const SAMPLE_FLAGGED = 0.206;     // share of Inaccuracy or worse in the first sample
 const STOP_POINTS = 5;
@@ -75,21 +79,22 @@ function pickLearning(split) {
   return picks;
 }
 
-// A seeded random third of each player's placements after 20 s, per round (indices into tl.placements).
-function sampleThird(entry, r, tl) {
+// A seeded random share of each player's placements after 20 s, per round (indices into tl.placements).
+const sampleShare = ({ salt, share }) => (entry, r, tl) => {
   const early = CONFIG.grading.earlySeconds * 1000;
   const out = [];
   for (const p of [0, 1]) {
     const mine = tl.placements.map((rec, i) => [rec, i]).filter(([rec]) => rec.player === p && rec.t >= early).map(([, i]) => i);
-    const n = Math.round(mine.length * PREDICTION.share);
+    const n = Math.round(mine.length * share);
     const order = mine.slice().sort((a, b) => {
-      const ha = sha(`${PREDICTION.salt}|${entry.file}|${r}|${p}|${a}`), hb = sha(`${PREDICTION.salt}|${entry.file}|${r}|${p}|${b}`);
+      const ha = sha(`${salt}|${entry.file}|${r}|${p}|${a}`), hb = sha(`${salt}|${entry.file}|${r}|${p}|${b}`);
       return ha < hb ? -1 : ha > hb ? 1 : 0;
     });
     out.push(...order.slice(0, n));
   }
   return out.sort((a, b) => a - b);
-}
+};
+const sampleThird = sampleShare(PREDICTION);
 
 // One match's job: which placements of which rounds to grade. sample(entry, r, tl) -> indices, or null for all after 20 s.
 function jobFor(entry, outFile, sample) {
@@ -176,13 +181,14 @@ function reporter() {
 
 const allPlacements = files => files.flatMap(s => s.rounds.flatMap(rd => rd.placements.map(p => Object.assign({ match: s.label }, p))));
 
-function learningReport(saved) {
+// opts.title replaces the heading; opts.noSampleCheck leaves out the comparison with the planning sample (old grader).
+function learningReport(saved, opts = {}) {
   const R = reporter(), log = R.log;
   const ps = allPlacements(saved);
   const graded = ps.filter(p => p.state === 'graded');
   const states = {};
   for (const p of ps) states[p.state] = (states[p.state] || 0) + 1;
-  log(`# M4 learning run: ${saved.length} learning matches\n`);
+  log(`# ${opts.title || `M4 learning run: ${saved.length} learning matches`}\n`);
   log(`Placements: ${ps.length}. ${Object.entries(states).map(([k, n]) => `${k} ${n}`).join(', ')}.\n`);
   const losses = graded.map(p => p.loss).sort((a, b) => a - b);
   const q = x => losses[Math.min(losses.length - 1, Math.floor(x * losses.length))];
@@ -195,10 +201,13 @@ function learningReport(saved) {
   const flagged = graded.filter(p => ['Inaccuracy', 'Mistake', 'Blunder'].includes(p.grade)).length;
   const share = flagged / Math.max(1, graded.length);
   const off = 100 * (share - SAMPLE_FLAGGED);
-  log(`Inaccuracy or worse: ${pc(flagged, graded.length)} (${flagged} of ${graded.length}); planning sample ${(100 * SAMPLE_FLAGGED).toFixed(1)}%, difference ${off >= 0 ? '+' : ''}${off.toFixed(1)} points.`);
-  log(Math.abs(off) > STOP_POINTS
-    ? `**More than ${STOP_POINTS} points from the sample: recheck the cutoffs.**\n`
-    : `Within ${STOP_POINTS} points of the sample: go on.\n`);
+  if (opts.noSampleCheck) log(`Inaccuracy or worse: ${pc(flagged, graded.length)} (${flagged} of ${graded.length}).\n`);
+  else {
+    log(`Inaccuracy or worse: ${pc(flagged, graded.length)} (${flagged} of ${graded.length}); planning sample ${(100 * SAMPLE_FLAGGED).toFixed(1)}%, difference ${off >= 0 ? '+' : ''}${off.toFixed(1)} points.`);
+    log(Math.abs(off) > STOP_POINTS
+      ? `**More than ${STOP_POINTS} points from the sample: recheck the cutoffs.**\n`
+      : `Within ${STOP_POINTS} points of the sample: go on.\n`);
+  }
   log('## Second pass (width 32 for every placement width 16 graded Inaccuracy or worse)\n');
   const second = graded.filter(p => p.firstPass);
   const idx = g => G.GRADES.indexOf(g);
@@ -228,6 +237,7 @@ function learningReport(saved) {
   const searched = ps.filter(p => p.state !== 'early' && p.state !== 'skipped').length;
   log(`\n## Time\n\nCPU time ${hms(cpu)} over ${searched} searched placements: ${(cpu / Math.max(1, searched)).toFixed(2)} s each in a worker` +
     ` (divide by the number of workers for wall time).`);
+  if (opts.wallSeconds) log(`Wall time ${hms(opts.wallSeconds)} with ${opts.workers} workers.`);
   return R.text();
 }
 
@@ -307,6 +317,41 @@ async function learning(argv) {
   console.log('\nReport saved to replays/m4-learning-report.md.');
 }
 
+// The 18 learning matches outside the learning run (the second blind review's matches), labelled in file order.
+function blind2Matches(split) {
+  const picked = new Set(pickLearning(split).map(p => p.file));
+  const you = youOf(SP.filesFor(split, 'learning'));
+  return SP.filesFor(split, 'learning').filter(f => !picked.has(f.file)).map((f, k) => {
+    const youAt = TT.readReplay(readJson(f.path)).players.map(p => p.id).indexOf(you);
+    return Object.assign({}, f, { side: 'blind2', label: `blind2 match ${k + 1}`, youAt });
+  });
+}
+
+const BLIND2_TITLE = n => `M4 second blind review: sample graded with the default grader (Two judges), ${n} matches`;
+
+async function blind2(argv) {
+  const split = SP.readSplit();
+  const hash = codeHash();
+  const dir = path.join(RUNS, 'blind2');
+  const matches = blind2Matches(split);
+  if (matches.length !== 18) throw new Error(`expected 18 learning matches outside the learning run, found ${matches.length}`);
+  const sample = sampleShare(BLIND2);
+  const jobs = matches.map((e, k) => {
+    const outFile = path.join(dir, `match-${k + 1}.json`);
+    const ok = checkSaved(outFile, hash);
+    if (ok === 'stale') throw new Error(`${path.relative(ROOT, outFile)} comes from different code or settings. Delete replays/m4-runs/blind2/ to grade the sample again.`);
+    const job = ok ? { entry: e, outFile, done: true, total: 0 } : jobFor(e, outFile, sample);
+    job.codeHash = hash;
+    return job;
+  });
+  const workers = workersArg(argv);
+  const t0 = Date.now();
+  await runJobs(jobs, { workers, tag: 'blind2' });
+  const text = learningReport(jobs.map(j => readJson(j.outFile)), { title: BLIND2_TITLE(jobs.length), noSampleCheck: true, wallSeconds: (Date.now() - t0) / 1000, workers });
+  fs.writeFileSync(path.join(ROOT, 'replays', 'm4-blind2-sample-report.md'), text);
+  console.log('\nReport saved to replays/m4-blind2-sample-report.md. Next: node evaluator/blind-review.js make2');
+}
+
 function guardPrediction(again) {
   const dirty = git(['status', '--porcelain', '--', ...CODE_FILES]).split('\n').filter(Boolean).map(l => l.slice(3));
   if (dirty.length) throw new Error(`refused: uncommitted changes in ${dirty.join(', ')}. Commit the grader first.`);
@@ -362,6 +407,11 @@ function report(argv) {
     const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter(f => f.endsWith('.json')).sort() : [];
     if (!files.length) throw new Error('no saved learning results yet');
     learningReport(files.map(f => readJson(path.join(dir, f))));
+  } else if (which === 'blind2') {
+    const dir = path.join(RUNS, 'blind2');
+    const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter(f => f.endsWith('.json')).sort() : [];
+    if (!files.length) throw new Error('no saved blind2 sample yet');
+    learningReport(files.map(f => readJson(path.join(dir, f))), { title: BLIND2_TITLE(files.length), noSampleCheck: true });
   } else if (which === 'prediction') {
     const log = fs.existsSync(LOG) ? readJson(LOG) : [];
     const entry = log.filter(e => e.kind === 'm4-prediction').pop();
@@ -369,17 +419,18 @@ function report(argv) {
     const dir = path.join(RUNS, 'prediction', entry.runId);
     const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter(f => f.endsWith('.json')).sort() : [];
     predictionReport(files.map(f => readJson(path.join(dir, f))), entry);
-  } else throw new Error('usage: node evaluator/check-grades.js report learning|prediction');
+  } else throw new Error('usage: node evaluator/check-grades.js report learning|prediction|blind2');
 }
 
 async function main(argv) {
   const cmd = argv[0];
   if (cmd === 'learning') return learning(argv);
   if (cmd === 'prediction') return prediction(argv);
+  if (cmd === 'blind2') return blind2(argv);
   if (cmd === 'report') return report(argv);
-  console.error('usage: node evaluator/check-grades.js learning|prediction [--workers N] [--again]  |  report learning|prediction');
+  console.error('usage: node evaluator/check-grades.js learning|prediction|blind2 [--workers N] [--again]  |  report learning|prediction|blind2');
   process.exit(1);
 }
 
 if (require.main === module) main(process.argv.slice(2)).catch(e => { console.error(e.message || e); process.exit(1); });
-module.exports = { pickLearning, sampleThird, jobFor, runJobs, checkSaved, codeHash, sideDiff, learningReport, predictionReport, guardPrediction, CODE_FILES, LEARNING, PREDICTION };
+module.exports = { pickLearning, blind2Matches, sampleShare, BLIND2, sampleThird, jobFor, runJobs, checkSaved, codeHash, sideDiff, learningReport, predictionReport, guardPrediction, CODE_FILES, LEARNING, PREDICTION };

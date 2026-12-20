@@ -62,7 +62,8 @@ if (!isMainThread) {
     try {
       if (task.file !== fileKey) { fileKey = task.file; json = JSON.parse(fs.readFileSync(task.file, 'utf8')); prepKey = null; }
       if (prepKey !== task.round) { prepKey = task.round; prep = G.prepareRound(json, task.round); }
-      const grading = Object.assign({}, CONFIG.grading, task.switches);
+      // Every method is the old grader plus its switches, as in the one-time test (Two judges is now the default).
+      const grading = Object.assign({}, CONFIG.gradingOld, task.switches);
       const t0 = Date.now();
       const r = G.gradeAt(prep, task.i, { grading, policy: task.policy || undefined });
       const ms = Date.now() - t0;

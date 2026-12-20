@@ -20,7 +20,8 @@
    - Terminal outcomes override the eval: a move that tops out the mover is worth 0, a move that forces a kill
      (killTest) is worth 1.
 
-   Fixes, switches in config.js grading, all off by default:
+   Switches in config.js grading. The default is
+   twoJudges at depth 1 (chosen by the one-time test); config.js gradingOld is the grader before the fix:
    - plausible > 0 (L): the strong-player model (policy.js, config.js policy) keeps, at the root and at every
      look-ahead step, only the fewest moves whose probabilities add up to `plausible`; the played move and killing
      moves are always kept at the root. The suggestion is the best of those by the eval, as before.

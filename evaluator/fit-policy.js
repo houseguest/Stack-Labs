@@ -35,7 +35,7 @@ if (!isMainThread) {
       const out = [];
       for (const i of task.indices) {
         const ctx = G.contextAt(prep, i);
-        const R = G.rootOf(ctx, { features: true });
+        const R = G.rootOf(ctx, { features: true, grading: require('./config.js').gradingOld });   // as when the model was fitted
         if (R.state) { out.push({ i, skip: R.state }); continue; }
         if (R.played.dead) { out.push({ i, skip: 'played tops out' }); continue; }
         const rows = R.alive.map(k => k.feat.concat([PO.logit(k.v2)]));

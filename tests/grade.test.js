@@ -15,9 +15,11 @@ const FIXTURE = path.join(__dirname, 'fixtures', 'ttrm-round4.ttrm');
 const fixture = JSON.parse(fs.readFileSync(FIXTURE, 'utf8'));
 const prep = G.prepareRound(fixture, 0);
 const tl = prep.tl;
+// Most tests check the old grader's search (config.js gradingOld); Two judges, the default, has its own tests.
+const OLD = CONFIG.gradingOld;
 // Small widths keep the fixture tests fast; the hand-built tests use the real settings.
-const SMALL = Object.assign({}, CONFIG.grading, { width: 2, recheckWidth: 3, screen: 3 });
-const late = prep.items.map((it, i) => i).filter(i => tl.placements[i].t >= CONFIG.grading.earlySeconds * 1000);
+const SMALL = Object.assign({}, OLD, { width: 2, recheckWidth: 3, screen: 3 });
+const late = prep.items.map((it, i) => i).filter(i => tl.placements[i].t >= OLD.earlySeconds * 1000);
 
 // ---- hand-built positions ----
 
@@ -86,7 +88,7 @@ const cheese = (n, top) => {
 
 await test('TSD slot with T in play: best is the TSD; a flat T elsewhere is Inaccuracy or worse with "missed attack"', () => {
   const ctx = handBuilt({ rows: ['XXXX......', 'XXX...XXXX', 'XXXX.XXXXX'], piece: 'T', next: ['O', 'I', 'L', 'J', 'S'] });
-  const r = G.gradePlacement(withPlayed(ctx, pick(ctx, [[6, 2], [7, 2], [8, 2], [7, 3]])));
+  const r = G.gradePlacement(withPlayed(ctx, pick(ctx, [[6, 2], [7, 2], [8, 2], [7, 3]])), { grading: OLD });
   assert.strictEqual(r.state, 'graded');
   assert.ok(sameCells(r.best.move, [[3, 1], [4, 1], [5, 1], [4, 0]]) && r.best.move.spin === 'full', JSON.stringify(r.best.move));
   assert.ok(isFlagged(r.grade), `${r.grade} ${r.loss}`);
@@ -99,8 +101,8 @@ await test('saving up beats the quick clear: one piece prefers the triple now, t
   const ctx = handBuilt({ rows: ['XXXXX.....', 'XXXXXXXXX.', 'XXXXXXXXX.', 'XXXXXXXXX.'], piece: 'I', next: ['Z', 'I', 'O', 'L', 'J'] });
   const vertical = [[9, 0], [9, 1], [9, 2], [9, 3]], flat = [[5, 3], [6, 3], [7, 3], [8, 3]];
   const played = pick(ctx, vertical);
-  const one = G.gradePlacement(withPlayed(ctx, played), { grading: Object.assign({}, CONFIG.grading, { depth: 1 }) });
-  const five = G.gradePlacement(withPlayed(ctx, played));
+  const one = G.gradePlacement(withPlayed(ctx, played), { grading: Object.assign({}, OLD, { depth: 1 }) });
+  const five = G.gradePlacement(withPlayed(ctx, played), { grading: OLD });
   assert.ok(sameCells(one.best.move, vertical), 'one piece: ' + JSON.stringify(one.best.move.cells));
   assert.ok(sameCells(five.best.move, flat), 'look-ahead: ' + JSON.stringify(five.best.move.cells));
   assert.ok(five.loss > 0);
@@ -109,7 +111,7 @@ await test('saving up beats the quick clear: one piece prefers the triple now, t
 
 await test('likely misdrop: an O one column over, covering a 4-row well with the I coming', () => {
   const ctx = handBuilt({ rows: ['XXXXXXXXX.', 'XXXXXXXXX.', 'XXXXXXXXX.', 'XXXXXXXXX.'], piece: 'O', next: ['I', 'L', 'J', 'S', 'Z'] });
-  const r = G.gradePlacement(withPlayed(ctx, pick(ctx, [[8, 4], [9, 4], [8, 5], [9, 5]])));
+  const r = G.gradePlacement(withPlayed(ctx, pick(ctx, [[8, 4], [9, 4], [8, 5], [9, 5]])), { grading: OLD });
   assert.ok(['Mistake', 'Blunder'].includes(r.grade), `${r.grade} ${r.loss}`);
   const md = r.labels.find(l => l.kind === 'likelyMisdrop');
   assert.ok(md, JSON.stringify(r.labels));
@@ -120,7 +122,7 @@ await test('likely misdrop: an O one column over, covering a 4-row well with the
 await test('missed kill: a TSD would top out the opponent whatever they do; not taking it is labelled and the TSD is worth 1', () => {
   const opp = { rows: cheese(17, '.XXX.XXXX.'), piece: 'O', next: ['O', 'O', 'O', 'O', 'O'] };
   const ctx = handBuilt({ rows: ['XXXX......', 'XXX...XXXX', 'XXXX.XXXXX'], piece: 'T', next: ['O', 'I', 'L', 'J', 'S'], opp });
-  const r = G.gradePlacement(withPlayed(ctx, pick(ctx, [[6, 2], [7, 2], [8, 2], [7, 3]])));
+  const r = G.gradePlacement(withPlayed(ctx, pick(ctx, [[6, 2], [7, 2], [8, 2], [7, 3]])), { grading: OLD });
   assert.strictEqual(r.state, 'graded');
   assert.ok(r.labels.some(l => l.kind === 'missedKill'), JSON.stringify(r.labels));
   assert.strictEqual(r.best.value, 1);
@@ -131,7 +133,7 @@ await test('missed kill: a TSD would top out the opponent whatever they do; not 
 await test('no missed kill when the opponent tops out anyway', () => {
   const opp = { rows: cheese(19, 'XXXX.XXXXX'), piece: 'O', next: ['O', 'O', 'O', 'O', 'O'], garbage: [{ amount: 8, ready: true }] };
   const ctx = handBuilt({ rows: ['XXXX......', 'XXX...XXXX', 'XXXX.XXXXX'], piece: 'T', next: ['O', 'I', 'L', 'J', 'S'], opp });
-  const r = G.gradePlacement(withPlayed(ctx, pick(ctx, [[6, 2], [7, 2], [8, 2], [7, 3]])));
+  const r = G.gradePlacement(withPlayed(ctx, pick(ctx, [[6, 2], [7, 2], [8, 2], [7, 3]])), { grading: OLD });
   assert.strictEqual(r.state, 'graded');
   assert.ok(!r.labels.some(l => l.kind === 'missedKill'), JSON.stringify(r.labels));
   assert.strictEqual(r.best.kills, false);
@@ -142,7 +144,7 @@ await test('no missed kill when the opponent tops out anyway', () => {
 const lostRows = cheese(17, '.XXX.XXXX.');
 await test('lost: every move tops out (8 garbage ready, nothing can be cleared) -> state "lost", no grade', () => {
   const ctx = handBuilt({ rows: lostRows, piece: 'O', next: ['O', 'O', 'O', 'O', 'O'], garbage: [{ amount: 8, ready: true }] });
-  const r = G.gradePlacement(withPlayed(ctx, { piece: 'O', cells: movesOf(ctx)[0].cells, spin: null }));
+  const r = G.gradePlacement(withPlayed(ctx, { piece: 'O', cells: movesOf(ctx)[0].cells, spin: null }), { grading: OLD });
   assert.strictEqual(r.state, 'lost');
   assert.strictEqual(r.grade, undefined);
 });
@@ -150,16 +152,16 @@ await test('lost: every move tops out (8 garbage ready, nothing can be cleared) 
 await test('forced: only one move clears a line (and so takes no garbage), and it was played -> "forced"', () => {
   const rows = cheese(17, 'XXXX.XXXXX');
   const ctx = handBuilt({ rows, piece: 'I', next: ['O', 'O', 'O', 'O', 'O'], garbage: [{ amount: 8, ready: true }] });
-  const r = G.gradePlacement(withPlayed(ctx, pick(ctx, [[4, 16], [4, 17], [4, 18], [4, 19]])));
+  const r = G.gradePlacement(withPlayed(ctx, pick(ctx, [[4, 16], [4, 17], [4, 18], [4, 19]])), { grading: OLD });
   assert.strictEqual(r.state, 'forced');
-  const other = G.gradePlacement(withPlayed(ctx, { piece: 'I', cells: movesOf(ctx).find(m => !sameCells(m, [[4, 16], [4, 17], [4, 18], [4, 19]])).cells, spin: null }));
+  const other = G.gradePlacement(withPlayed(ctx, { piece: 'I', cells: movesOf(ctx).find(m => !sameCells(m, [[4, 16], [4, 17], [4, 18], [4, 19]])).cells, spin: null }), { grading: OLD });
   assert.strictEqual(other.state, 'graded');   // not finding the only survivor is graded normally
   assert.strictEqual(other.played.value, 0);
 });
 
 await test('early: a placement before 20 s is not searched', () => {
   const ctx = handBuilt({ rows: ['XXXX......', 'XXX...XXXX', 'XXXX.XXXXX'], piece: 'T', next: ['O', 'I', 'L', 'J', 'S'], t: 19999 });
-  const r = G.gradePlacement(withPlayed(ctx, pick(ctx, [[6, 2], [7, 2], [8, 2], [7, 3]])));
+  const r = G.gradePlacement(withPlayed(ctx, pick(ctx, [[6, 2], [7, 2], [8, 2], [7, 3]])), { grading: OLD });
   assert.deepStrictEqual(r, { state: 'early' });
 });
 
@@ -213,7 +215,7 @@ await test('no peeking: grading from a replay cut right after each lock gives th
 
 await test('consistency: where no garbage entered, the grader\'s value for the played move (one piece) equals evalRound', () => {
   const ev = E.evalRound(tl, G.EVAL_CFG);
-  const one = Object.assign({}, CONFIG.grading, { depth: 1, earlySeconds: 0, screen: 3 });
+  const one = Object.assign({}, OLD, { depth: 1, earlySeconds: 0, screen: 3 });
   let checked = 0;
   prep.items.forEach((it, i) => {
     if (it.record.garbageIn > 0) return;
@@ -263,14 +265,25 @@ const FLAT = modelOf(() => 0);
 const SOME = modelOf(j => (((j * 7) % 5) - 2) / 4);   // an arbitrary, uneven model
 const ALL_ON = Object.assign({}, SMALL, { plausible: 0.9, opponentActs: true, noNonTSpin: true });
 
-await test('fixes are off by default; every graded result has the played move\'s rank and the dirty-move flags', () => {
-  assert.strictEqual(CONFIG.grading.plausible, 0);
-  assert.strictEqual(CONFIG.grading.opponentActs, false);
-  assert.strictEqual(CONFIG.grading.noNonTSpin, false);
+await test('Two judges at 1 placement is the default; the old grader is gradingOld; the other fixes are off; results have the rank and dirty flags', () => {
+  assert.strictEqual(CONFIG.grading.twoJudges, true);
+  assert.strictEqual(CONFIG.grading.depth, 1);
+  assert.strictEqual(OLD.twoJudges, false);
+  assert.strictEqual(OLD.depth, 5);
+  for (const g of [CONFIG.grading, OLD]) {
+    assert.strictEqual(g.plausible, 0);
+    assert.strictEqual(g.opponentActs, false);
+    assert.strictEqual(g.noNonTSpin, false);
+  }
+  assert.deepStrictEqual(CONFIG.grading, Object.assign({}, OLD, { twoJudges: true, depth: 1 }));
+  for (const i of late.filter((_, k) => k % 20 === 2)) {
+    const ctx = G.contextAt(prep, i);
+    assert.strictEqual(strip(G.gradePlacement(ctx)), strip(G.gradePlacement(ctx, { grading: Object.assign({}, OLD, { twoJudges: true, depth: 1 }) })), `placement ${i}`);
+  }
   const ctx = handBuilt({ rows: ['XXXX......', 'XXX...XXXX', 'XXXX.XXXXX'], piece: 'T', next: ['O', 'I', 'L', 'J', 'S'] });
-  const best = G.gradePlacement(withPlayed(ctx, pick(ctx, [[3, 1], [4, 1], [5, 1], [4, 0]], 'full')));
+  const best = G.gradePlacement(withPlayed(ctx, pick(ctx, [[3, 1], [4, 1], [5, 1], [4, 0]], 'full')), { grading: OLD });
   assert.strictEqual(best.playedRank, 1);
-  const flat = G.gradePlacement(withPlayed(ctx, pick(ctx, [[6, 2], [7, 2], [8, 2], [7, 3]])));
+  const flat = G.gradePlacement(withPlayed(ctx, pick(ctx, [[6, 2], [7, 2], [8, 2], [7, 3]])), { grading: OLD });
   assert.ok(flat.playedRank > 1 && typeof flat.dirty.bestCleanNear02 === 'boolean');
 });
 
@@ -311,8 +324,8 @@ await test('L with p = 1 and a flat model is the full search with no screening',
   const ctx = handBuilt({ rows: ['XXXX......', 'XXX...XXXX', 'XXXX.XXXXX'], piece: 'T', next: ['O', 'I', 'L', 'J', 'S'] });
   const played = withPlayed(ctx, pick(ctx, [[6, 2], [7, 2], [8, 2], [7, 3]]));
   const small = { width: 4, recheckWidth: 4 };
-  const a = G.gradePlacement(played, { grading: Object.assign({}, CONFIG.grading, small, { plausible: 1 }), policy: FLAT });
-  const b = G.gradePlacement(played, { grading: Object.assign({}, CONFIG.grading, small, { screen: 1000 }) });
+  const a = G.gradePlacement(played, { grading: Object.assign({}, OLD, small, { plausible: 1 }), policy: FLAT });
+  const b = G.gradePlacement(played, { grading: Object.assign({}, OLD, small, { screen: 1000 }) });
   assert.strictEqual(a.loss, b.loss);
   assert.strictEqual(a.best.value, b.best.value);
   assert.strictEqual(a.played.value, b.played.value);
@@ -330,11 +343,11 @@ await test('L: the played move is always valued; plausible sets are smaller than
 await test('Two judges: with a flat model it is the plain short search up to near-ties; moves the model prefers but values lower leave the played move Best', () => {
   const ctx = handBuilt({ rows: ['XXXX......', 'XXX...XXXX', 'XXXX.XXXXX'], piece: 'T', next: ['O', 'I', 'L', 'J', 'S'] });
   const played = withPlayed(ctx, pick(ctx, [[6, 2], [7, 2], [8, 2], [7, 3]]));   // the flat T, far from the TSD
-  const g = sw => Object.assign({}, CONFIG.grading, { depth: 1 }, sw);
+  const g = sw => Object.assign({}, OLD, { depth: 1 }, sw);
   const flat = G.gradePlacement(played, { grading: g({ twoJudges: true }), policy: FLAT });
   const plain = G.gradePlacement(played, { grading: g({ screen: 1000 }) });
   // Flat model: every move qualifies on the model, so the suggestion is within the Excellent cutoff of the best value.
-  assert.ok(flat.loss <= plain.loss + 1e-12 && flat.loss >= plain.loss - CONFIG.grading.cutoffs.excellent - 1e-12, `${flat.loss} vs ${plain.loss}`);
+  assert.ok(flat.loss <= plain.loss + 1e-12 && flat.loss >= plain.loss - OLD.cutoffs.excellent - 1e-12, `${flat.loss} vs ${plain.loss}`);
   assert.ok(sameCells(plain.best.move, [[3, 1], [4, 1], [5, 1], [4, 0]]), JSON.stringify(plain.best.move.cells));
   // Landing high is all this model likes: the moves it rates above the flat T all have a lower value.
   const L = PO.FEATURES.indexOf('landing');
@@ -351,7 +364,7 @@ await test('Two judges: among qualifying near-ties the suggestion is the move th
   const L = PO.FEATURES.indexOf('landing');
   const low = modelOf(j => (j === L ? -10 : 0));
   const landing = cells => cells.reduce((s, c) => s + 40 - c[1], 0) / cells.length;
-  const g = sw => Object.assign({}, CONFIG.grading, { depth: 1 }, sw);
+  const g = sw => Object.assign({}, OLD, { depth: 1 }, sw);
   let checked = 0;
   for (const i of late.filter((_, k) => k % 6 === 1)) {
     const ctx = G.contextAt(prep, i);
@@ -362,7 +375,7 @@ await test('Two judges: among qualifying near-ties the suggestion is the move th
     // The plain best qualifies when the model rates it at least as likely as the played move and it beats it.
     if (plain.loss > 0 && landing(plain.best.move.cells) <= landing(tj.played.move.cells) + 1e-9) {
       checked++;
-      assert.ok(tj.best.value >= plain.best.value - CONFIG.grading.cutoffs.excellent - 1e-12);
+      assert.ok(tj.best.value >= plain.best.value - OLD.cutoffs.excellent - 1e-12);
       assert.ok(landing(tj.best.move.cells) <= landing(plain.best.move.cells) + 1e-9);
     }
   }
@@ -372,8 +385,8 @@ await test('Two judges: among qualifying near-ties the suggestion is the move th
 await test('L-short at 1 placement gives the model the real 2-piece score', () => {
   const i = late[3];
   const ctx = G.contextAt(prep, i);
-  const short = G.rootOf(ctx, { grading: Object.assign({}, CONFIG.grading, { plausible: 0.9, depth: 1 }), policy: SOME });
-  const deep = G.rootOf(ctx, { features: true });
+  const short = G.rootOf(ctx, { grading: Object.assign({}, OLD, { plausible: 0.9, depth: 1 }), policy: SOME });
+  const deep = G.rootOf(ctx, { features: true, grading: OLD });
   assert.deepStrictEqual(short.alive.map(k => k.v2), deep.alive.map(k => k.v2));
   assert.ok(short.alive.some(k => k.v2 !== k.p));
 });
@@ -415,9 +428,9 @@ await test('opener numbers and per-player summary', () => {
   assert.strictEqual(s.grades.Mistake, 1);
   assert.strictEqual(s.labels.missedAttack, 1);
   assert.ok(Math.abs(G.accuracyOf(0) - 100) < 0.001);
-  assert.strictEqual(G.gradeOf(0, CONFIG.grading.cutoffs), 'Best');
-  assert.strictEqual(G.gradeOf(0.05, CONFIG.grading.cutoffs), 'Good');
-  assert.strictEqual(G.gradeOf(0.2001, CONFIG.grading.cutoffs), 'Blunder');
+  assert.strictEqual(G.gradeOf(0, OLD.cutoffs), 'Best');
+  assert.strictEqual(G.gradeOf(0.05, OLD.cutoffs), 'Good');
+  assert.strictEqual(G.gradeOf(0.2001, OLD.cutoffs), 'Blunder');
 });
 
 console.log(`\n${passed} tests passed`);

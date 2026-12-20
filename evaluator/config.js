@@ -62,11 +62,12 @@
     },
 
     // Move grading (grade.js). Losses are in win chance (0..1) for the player who moved,
-    // after the look-ahead, using evalFitted. Settled before any grading run.
+    // after the look-ahead, using evalFitted. The default is Two judges at 1 placement, chosen by the one-time test.
+    // The grader before that fix is gradingOld (below the table).
     grading: {
       earlySeconds: 20,       // placements before this aren't searched or graded (the eval isn't shown reliable there)
       lostBelow: 0.10,        // best move found under this win chance: a lost position, not graded
-      depth: 5,               // placements per look-ahead line: this piece plus 4 more, all visible
+      depth: 1,               // placements per look-ahead line (Two judges: 1; the old grader: 5, this piece plus 4 more)
       screen: 12,             // moves given the full search in the first pass, by their 2-piece score (plus the played move)
       width: 16,              // first pass: boards kept per step
       recheckWidth: 32,       // second pass, for every placement the first pass grades Inaccuracy or worse; final
@@ -76,11 +77,12 @@
       misdrop: { nearLoss: 0.05, gap: 0.10 },  // the near move's own loss at most nearLoss, and at least gap better
       kill: { preSafeRows: 2 },                // run the kill test only if the opponent would have at most this many safe rows
       great: { within: 0.02, gap: 0.10 },
-      // Fixes compared by compare-graders.js. All off: grades are as before.
+      // Fixes compared by compare-graders.js. twoJudges is on (the default grader).
       plausible: 0,           // L: > 0 keeps only the strong-player model's plausible moves (probabilities adding up to this); needs `policy`
       opponentActs: false,    // S1: the opponent's attack cancels what a line sends, at their recent rate; entered garbage can't be cancelled
       noNonTSpin: false,      // S2: no non-T spins after a line's first placement, unless the player made one earlier in the match
-      twoJudges: false        // a move is suggested only if the model rates it at least as likely as the played move and its value is higher
+      twoJudges: true         // a move is suggested only if the model rates it at least as likely as the played move and its value is higher;
+                              // among those within cutoffs.excellent of the best value, the one the model rates highest
     },
 
     // The strong-player move model (policy.js), fitted by fit-policy.js on the fitting side of the strong split only.
@@ -102,6 +104,10 @@
       lambda: { full: 0.0001, oneply: 0.0001 }
     }
   };
+
+  // The grader before the move-choice fix (M4 as first built): 5-placement look-ahead, no model. Kept as an option
+  // (grade-round.js --old; compare-graders.js builds its methods on it, as in the one-time test).
+  CONFIG.gradingOld = Object.assign({}, CONFIG.grading, { depth: 5, twoJudges: false });
 
   if (typeof module !== 'undefined' && module.exports) module.exports = CONFIG;
   else root.StackEvalConfig = CONFIG;
