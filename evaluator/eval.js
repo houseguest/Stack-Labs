@@ -14,7 +14,8 @@
        hold, next,                   // as in records: next[0] is the piece now in play
        b2b, combo, surge,            // as in records; surge null = no surge data (Stack lab)
        attack,                       // total attack made this round so far
-       recentOutput, recentPieces    // attack + garbage rows cleared, and pieces, in the last pace.windowFrames
+       recentOutput, recentPieces,   // attack + garbage rows cleared, and pieces, in the last pace.windowFrames
+       pieces                        // pieces placed so far this round (M7 speed; optional, positions without it score 0)
      }, { ... }]
    }
 
@@ -168,27 +169,67 @@
       surge: ps.surge, b2b: ps.b2b, combo: ps.combo, ready,
       recentOutput: ps.recentOutput, recentPieces: ps.recentPieces, attack: ps.attack
     };
+    // M7 speed: pieces so far, and pieces per second so far = pieces / max(seconds elapsed, 10).
+    if (ps.pieces !== undefined) { raw.pieces = ps.pieces; raw.pps = ps.pieces / Math.max(frame / 60, 10); }
+    return { raw, values: valuesFromRaw(raw, frame, w) };
+  }
+
+  // A player's values in lines from their raw measurements (features().raw), so a model can be scored from stored
+  // measurements (M7) with exactly the arithmetic evaluate() uses.
+  function valuesFromRaw(raw, frame, w) {
+    const safeRows = raw.safeRows;
     // space.perRow (M6) weights the straight-line part of space; M3's config has no perRow, so it's 1 there.
     const perRow = 'perRow' in w.space ? w.space.perRow : 1;
     const values = {
       space: perRow * safeRows - w.space.dangerExtra * Math.max(0, w.space.dangerRows - safeRows),
-      dirtyRows: -w.dirtyRow * dirty,
-      bumpiness: -w.bumpiness * bump,
-      surge: w.surge * (ps.surge || 0),
-      b2b: ps.b2b >= 0 ? w.b2b : 0,
-      combo: Math.min(w.combo.max, w.combo.perLevel * Math.max(0, ps.combo)),
-      wellRows: w.wellRows.perRow * Math.min(w.wellRows.maxRows, well),
-      ready: ready ? w.ready : 0,
-      pace: w.pace.perLine * ps.recentOutput,
-      netGarbage: w.netGarbage * ps.attack
+      dirtyRows: -w.dirtyRow * raw.dirtyRows,
+      bumpiness: -w.bumpiness * raw.bumpiness,
+      surge: w.surge * (raw.surge || 0),
+      b2b: raw.b2b >= 0 ? w.b2b : 0,
+      combo: Math.min(w.combo.max, w.combo.perLevel * Math.max(0, raw.combo)),
+      wellRows: w.wellRows.perRow * Math.min(w.wellRows.maxRows, raw.wellRows),
+      ready: raw.ready ? w.ready : 0,
+      pace: w.pace.perLine * raw.recentOutput,
+      netGarbage: w.netGarbage * raw.attack
     };
+    // Optional M7 speed (part of tempo): recent pieces (last pace.windowFrames) and pieces per second so far.
+    if (w.speed) values.speed = w.speed.recentPieces * raw.recentPieces + w.speed.pps * (raw.pps || 0);
     // Optional early factor (M6): every value times a factor rising in a straight line from startFactor at frame 0
     // to 1 at fullAtFrames. The same factor applies to both players, so swapping still negates every term exactly.
     if (w.early) {
       const g = earlyFactor(frame, w.early);
       for (const k of Object.keys(values)) values[k] *= g;
     }
-    return { raw, values };
+    return values;
+  }
+
+  // Optional M7 confidence factor, the same for both players (so swapping still negates every term exactly):
+  // g = exp(a * (min(t, T) / T - 1) + b * d), t = seconds since the round started, d = how far the player in more
+  // danger is into the last dangerRows rows (0..1, from safe rows). Absent: 1.
+  function confidenceFactor(raws, frame, w) {
+    const c = w.confidence;
+    if (!c) return 1;
+    const t = frame / 60;
+    const d = Math.max(...raws.map(r => Math.min(1, Math.max(0, (c.dangerRows - r.safeRows) / c.dangerRows))));
+    return Math.exp(c.a * (Math.min(t, c.fullAtSeconds) / c.fullAtSeconds - 1) + c.b * d);
+  }
+
+  // Terms from both players' values: each part = (player 0 - player 1) * g, totals add up, lines = their sum.
+  function combine(values, g, w) {
+    const terms = {};
+    let lines = 0;
+    for (const [term, parts] of Object.entries(TERMS)) {
+      const t = { total: 0 };
+      const list = term === 'tempo' && w.speed ? parts.concat('speed') : parts;
+      for (const k of list) {
+        t[k] = values[0][k] - values[1][k];
+        if (g !== 1) t[k] *= g;
+        t.total += t[k];
+      }
+      terms[term] = t;
+      lines += t.total;
+    }
+    return { terms, lines };
   }
 
   function earlyFactor(frame, early) {
@@ -206,18 +247,11 @@
   function evaluate(position, cfg = CONFIG) {
     const w = cfg.eval;
     const f = position.players.map(ps => features(ps, position.frame, w));
-    const terms = {};
-    let lines = 0;
-    for (const [term, parts] of Object.entries(TERMS)) {
-      const t = { total: 0 };
-      for (const k of parts) {
-        t[k] = f[0].values[k] - f[1].values[k];
-        t.total += t[k];
-      }
-      terms[term] = t;
-      lines += t.total;
-    }
-    return { p: winChance(lines, w.linesFor3to1), lines, terms, players: f.map(x => x.raw) };
+    const g = confidenceFactor(f.map(x => x.raw), position.frame, w);
+    const { terms, lines } = combine(f.map(x => x.values), g, w);
+    const out = { p: winChance(lines, w.linesFor3to1), lines, terms, players: f.map(x => x.raw) };
+    if (w.confidence) out.confidence = g;
+    return out;
   }
 
   // ---- Positions from a timeline, using only what had happened by then. ----
@@ -244,10 +278,11 @@
     const events = [0, 1].map(p => tl.garbage.filter(g => g.from === p));
     const used = [0, 0];
     const sentSince = [[], []];
-    const attack = [0, 0], recentOutput = [0, 0], recentPieces = [0, 0];
+    const attack = [0, 0], recentOutput = [0, 0], recentPieces = [0, 0], pieces = [0, 0];
     for (let j = 0; j <= upto; j++) {
       const r = recs[j], p = r.player;
       attack[p] += r.attack;
+      pieces[p]++;
       if (r.frame > frame - cfg.eval.pace.windowFrames) {
         recentOutput[p] += r.attack + S.garbageRowsCleared(r);
         recentPieces[p]++;
@@ -271,7 +306,7 @@
           queue: (r ? queueAfter(r) : []).concat(sentSince[p]),
           hold: r ? r.hold : null, next: r ? r.next.slice() : [],
           b2b: r ? r.b2b : -1, combo: r ? r.combo : -1, surge: r ? r.surge : null,
-          attack: attack[p], recentOutput: recentOutput[p], recentPieces: recentPieces[p]
+          attack: attack[p], recentOutput: recentOutput[p], recentPieces: recentPieces[p], pieces: pieces[p]
         };
       })
     };
@@ -313,7 +348,7 @@
   }
 
   const api = {
-    TERMS, evaluate, features, earlyFactor, winChance, positionAfter, positionAtFrame, evalRound, withWeights, FITTED, queueAfter,
+    TERMS, evaluate, features, valuesFromRaw, confidenceFactor, combine, earlyFactor, winChance, positionAfter, positionAtFrame, evalRound, withWeights, FITTED, queueAfter,
     columnHeights, dirtyRows, bumpiness, wellRows, quadWell, tsdSlot, readyAttack
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

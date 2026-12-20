@@ -61,6 +61,41 @@
       netGarbage: 0.1044
     },
 
+    // The M7 fit: candidate 3, evalFitted's features refitted on the M7 learning side only
+    // (3,857 rounds), plus speed (pieces in the last 10 s, pieces per second so far = pieces / max(s, 10)) and a
+    // confidence factor (x exp(-a) at the start rising to x1 at fullAtSeconds; up to x exp(b) as the player in more
+    // danger nears topping out). It passed every success rule in cross-validation. Frozen: not the default (evalFitted
+    // still is), and not refitted after the eval test.
+    evalM7: {
+      linesFor3to1: 10,
+      space: { rows: 20, dangerRows: 6, dangerExtra: 0.5224, perRow: 0.05666 },
+      dirtyRow: 0.07058,
+      bumpiness: 0.0181,
+      surge: 0.514,
+      b2b: 1.625,
+      combo: { perLevel: 0.4632, max: 2.779 },
+      wellRows: { perRow: 0.566, maxRows: 8 },
+      ready: 2.432,
+      pace: { windowFrames: 600, perLine: 0.07026 },
+      netGarbage: 0.07818,
+      speed: { recentPieces: 0.09127, pps: 1.063 },
+      confidence: { a: 0.25, b: 0.5, fullAtSeconds: 20, dangerRows: 6 }
+    },
+    // The M7 eval test's net-garbage baseline: net garbage with its scale refitted on the same learning rounds.
+    evalM7Net: {
+      linesFor3to1: 10,
+      space: { rows: 20, dangerRows: 6, dangerExtra: 0, perRow: 0 },
+      dirtyRow: 0,
+      bumpiness: 0,
+      surge: 0,
+      b2b: 0,
+      combo: { perLevel: 0, max: 0 },
+      wellRows: { perRow: 0, maxRows: 8 },
+      ready: 0,
+      pace: { windowFrames: 600, perLine: 0 },
+      netGarbage: 0.4781
+    },
+
     // Move grading (grade.js). Losses are in win chance (0..1) for the player who moved,
     // after the look-ahead, using evalFitted. The default is Two judges at 1 placement, chosen by the one-time test.
     // The grader before that fix is gradingOld (below the table).
