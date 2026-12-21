@@ -1,6 +1,6 @@
 const assert = require('assert');
-const E = require('../engine.js');
-const B = require('../bot.js');
+const E = require('../js/engine.js');
+const B = require('../js/bot.js');
 
 let passed = 0;
 function test(name, fn) { fn(); passed++; console.log('ok  ' + name); }

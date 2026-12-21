@@ -31,7 +31,7 @@ const M = require('./moves.js');
 const CONFIG = require('./config.js');
 
 const ROOT = path.join(__dirname, '..');
-// Output files, in replays/ unless --out <folder> is given (the page expects engine.js and draw.js one folder up).
+// Output files, in replays/ unless --out <folder> is given (the page expects js/engine.js and js/draw.js one folder up).
 function outPaths(argv) {
   const k = argv.indexOf('--out');
   const dir = k >= 0 ? path.resolve(argv[k + 1]) : path.join(ROOT, 'replays');
@@ -134,7 +134,7 @@ function html(items) {
 <h2>Answer line</h2>
 <p>Paste it into: <code>node evaluator/blind-review.js score "&lt;answer line&gt;"</code></p>
 <textarea id="line" readonly></textarea><br><button id="copy">Copy</button> <span id="left"></span>
-<script src="../engine.js"></script><script src="../draw.js"></script>
+<script src="../js/engine.js"></script><script src="../js/draw.js"></script>
 <script>
 const ITEMS = ${JSON.stringify(items)};
 const KEY = 'm4-blind-review-v1';
@@ -374,7 +374,7 @@ function html2(items) {
 <h2>Answer line</h2>
 <p>Paste it into: <code>node evaluator/blind-review.js score2 "&lt;answer line&gt;"</code></p>
 <textarea id="line" readonly></textarea><br><button id="copy">Copy</button> <span id="left"></span>
-<script src="../engine.js"></script><script src="../draw.js"></script>
+<script src="../js/engine.js"></script><script src="../js/draw.js"></script>
 <script>
 const ITEMS = ${JSON.stringify(items)};
 const KEY = 'm4-blind2-review-v1';

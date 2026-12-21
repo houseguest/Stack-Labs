@@ -12,15 +12,15 @@ In the Bot Lab, click the board and press **Enter** to start, **R** to restart. 
 
 | File | What it does |
 | --- | --- |
-| `engine.js` | The rules: board, pieces, SRS kick tables, 7-bag, T-spin detection, attack, garbage. No drawing or input, so tools can reuse it. |
-| `bot.js` | The practice bot. Scores every drop position for the current and hold piece and picks the best. Never spins. |
-| `app.js` | The Bot Lab's script: input handling, drawing, the versus loop, settings and the placement log. |
+| `js/engine.js` | The rules: board, pieces, SRS kick tables, 7-bag, T-spin detection, attack, garbage. No drawing or input, so tools can reuse it. |
+| `js/bot.js` | The practice bot. Scores every drop position for the current and hold piece and picks the best. Never spins. |
+| `js/app.js` | The Bot Lab's script: input handling, drawing, the versus loop, settings and the placement log. |
 | `index.html` | Home page. Old `index.html#map=` links forward to `bot.html`. |
 | `bot.html` | The Bot Lab page (the game). |
 | `about.html` | Disclaimers, eval test results, keys, credits. |
-| `site.css` | The shared stylesheet. |
-| `draw.js` | Canvas helpers shared by the game and the lab (blocks, well, rotation center). |
-| `lab.html`, `lab.js` | The SRS lab: build a board, place a piece, and step through every kick test of a rotation. |
+| `css/site.css` | The shared stylesheet. |
+| `js/draw.js` | Canvas helpers shared by the game and the lab (blocks, well, rotation center). |
+| `lab.html`, `js/lab.js` | The SRS lab: build a board, place a piece, and step through every kick test of a rotation. |
 | `tests/engine.test.js` | Rules tests. Run with `node tests/engine.test.js`. |
 
 ## SRS lab
@@ -31,7 +31,7 @@ Open `lab.html` (or SRS Lab in the top bar). Draw cells, put any piece anywhere,
 
 ## Changing the rules
 
-Everything is in tables at the top of `engine.js`:
+Everything is in tables at the top of `js/engine.js`:
 
 - `KICKS_JLSTZ`, `KICKS_I`: standard SRS kicks, written as on tetris.wiki (+y is up).
 - `KICKS_180`: a simplified 180 table. It is **not** guaranteed to match any particular game.

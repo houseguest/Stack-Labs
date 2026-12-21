@@ -2,7 +2,7 @@
    Usage: node evaluator/make-review.js <file.ttrm> [out.json] [--anonymize] [--demo]
      out.json: default = next to the .ttrm, as <name>.review.json (replays/ is gitignored, so it stays private).
      --anonymize: players become "Player A" / "Player B" and the date is left out.
-     --demo: anonymized, titled "Demo match", written to review-demo.js (the page's built-in demo).
+     --demo: anonymized, titled "Demo match", written to js/review-demo.js (the page's built-in demo).
    The file is checked first (ttrm.js checkReplay: format, game mode, rules), then every round is rebuilt with the
    replay engine and checked (checkRound, compareStats); if any check fails, nothing is written. Each placement keeps
    its falling piece's path (spawn to lock, ttrm.js { paths: true }), and every path must end in the placement's cells.
@@ -15,7 +15,7 @@ const path = require('path');
 const BR = require('./build-review.js');
 
 const ROOT = path.join(__dirname, '..');
-const DEMO_PATH = path.join(ROOT, 'review-demo.js');
+const DEMO_PATH = path.join(ROOT, 'js', 'review-demo.js');
 const { makeReview, sameValue, DEMO_TITLE, ANON_NAMES } = BR;
 
 function demoScript(file) {

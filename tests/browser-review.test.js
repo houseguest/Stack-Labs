@@ -18,7 +18,7 @@ const test = (name, fn) => tests.push([name, fn]);
 function pageScripts() {
   const html = fs.readFileSync(path.join(ROOT, 'review.html'), 'utf8');
   return [...html.matchAll(/<script src="([^"?]+)(?:\?v=[^"]*)?"><\/script>/g)].map(m => m[1]) // ?v= is the cache-busting stamp
-    .filter(src => !['draw.js', 'review.js', 'review-demo.js'].includes(src));
+    .filter(src => !['js/draw.js', 'js/review.js', 'js/review-demo.js'].includes(src));
 }
 
 // A fresh browser-like global with those scripts loaded.

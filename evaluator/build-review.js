@@ -15,7 +15,7 @@
   const TT = root.StackTtrm || require('./adapters/ttrm.js');
   const R = root.StackReviewData || require('./review-data.js');
   const S = root.StackStats || require('./stats.js');
-  const E = root.StackEngine || require('../engine.js');
+  const E = root.StackEngine || require('../js/engine.js');
 
   const DEMO_TITLE = 'Demo match';
   const ANON_NAMES = ['Player A', 'Player B'];

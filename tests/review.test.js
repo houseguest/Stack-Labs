@@ -85,7 +85,7 @@ test('matchKey ignores names; evalVersion changes with the weights', () => {
 });
 
 // Problems with the falling-piece paths of a timeline's placements (empty if every path ends in its cells).
-const ENGINE = require('../engine.js');
+const ENGINE = require('../js/engine.js');
 function pathProblems(t) {
   const bad = [];
   const key = cs => cs.map(c => c.join(',')).sort().join(' ');
@@ -239,7 +239,7 @@ test('explainChange uses the surge actually released in the window, not the char
     'B released 14 + 9 = 23 lines of surge in 2 releases (charge 13 → 14 → 0 → 9 → 0 → 5)');
   // The demo's round 2 release, through the real eval points: B's last 7 pieces up to it (the charge rose inside them).
   const E = require('../evaluator/eval.js');
-  const dt = fs.readFileSync(path.join(ROOT, 'review-demo.js'), 'utf8');
+  const dt = fs.readFileSync(path.join(ROOT, 'js', 'review-demo.js'), 'utf8');
   const demo = R.readReviewFile(JSON.parse(dt.slice(dt.indexOf('{'), dt.lastIndexOf('}') + 1))), tl2 = demo.rounds[1], ev = E.evalRound(tl2);
   const ps = tl2.placements;
   const k = ps.findIndex(r => r.surgeReleased > 0 && r.player === 1);
@@ -259,7 +259,7 @@ function stringValues(x, out = []) {
 }
 
 // ---- The built-in demo ----
-const demoText = fs.readFileSync(path.join(ROOT, 'review-demo.js'), 'utf8');
+const demoText = fs.readFileSync(path.join(ROOT, 'js', 'review-demo.js'), 'utf8');
 const demoJson = JSON.parse(demoText.slice(demoText.indexOf('{'), demoText.lastIndexOf('}') + 1));
 
 test('the demo is titled "Demo match", anonymized, with no date, and every round is valid', () => {

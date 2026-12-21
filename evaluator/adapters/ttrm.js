@@ -46,7 +46,7 @@
 'use strict';
 const { Engine } = root.TetoEngine || require('@haelp/teto/engine');
 const T = root.StackTimeline || require('../timeline.js');
-const E = root.StackEngine || require('../../engine.js');
+const E = root.StackEngine || require('../../js/engine.js');
 const S = root.StackStats || require('../stats.js');
 
 const ROWS = 40;

@@ -10,44 +10,36 @@
 <meta property="og:title" content="About · Stack Labs">
 <meta property="og:description" content="How the Stack Labs win chance works, how it was tested on 955 Tetra League rounds, and where it is weak.">
 <meta property="og:url" content="https://houseguest.github.io/Stack-Labs/about.html">
-<meta property="og:image" content="https://houseguest.github.io/Stack-Labs/preview.png">
+<meta property="og:image" content="https://houseguest.github.io/Stack-Labs/assets/preview.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Stack Labs match review: two Tetris boards with a win-chance bar and graph">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="About · Stack Labs">
 <meta name="twitter:description" content="How the Stack Labs win chance works, how it was tested on 955 Tetra League rounds, and where it is weak.">
-<meta name="twitter:image" content="https://houseguest.github.io/Stack-Labs/preview.png">
-<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<meta name="twitter:image" content="https://houseguest.github.io/Stack-Labs/assets/preview.png">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
-<link rel="stylesheet" href="site.css?v=da4b09e61c">
+<link rel="stylesheet" href="css/site.css?v=da4b09e61c">
 <style>
-.about { max-width: 720px; padding-top: 8px; }
+<style>
+.about { max-width: 680px; padding-top: 8px; }
 .about h1 { font-size: 32px; margin-bottom: 8px; }
 .about > p { color: var(--muted); }
-.toc { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 20px 0 8px; font-size: var(--fs-s); }
-.toc a { color: var(--muted); text-decoration: none; }
-.toc a:hover { color: var(--ink); }
-section { padding-top: 36px; scroll-margin-top: 12px; }
-section h2 { margin-bottom: 12px; }
-section h3 { margin: 18px 0 6px; font-size: var(--fs-m); }
-section p { color: var(--muted); margin-bottom: 10px; }
+section { padding-top: 32px; }
+section h2 { margin-bottom: 10px; }
+section h3 { margin: 16px 0 6px; font-size: var(--fs-m); }
+section p { color: var(--muted); margin-bottom: 8px; }
 ul { margin: 0; padding-left: 20px; color: var(--muted); }
-li { margin: 5px 0; }
+li { margin: 4px 0; }
 li b, p b { color: var(--ink); font-weight: 600; }
-.verdict { display: grid; gap: 8px; margin-top: 12px; }
-.verdict div { background: var(--surface); border-radius: 10px; padding: 12px 14px; color: var(--muted); }
-.verdict b { display: block; color: var(--ink); font-weight: 600; margin-bottom: 2px; }
-.verdict .tag { font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; margin-right: 6px; }
-.tag.pass { color: var(--ok); } .tag.fail { color: var(--bad); } .tag.unk { color: var(--warn); }
-.legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 6px 16px; list-style: none; padding: 0; }
-.legend li { display: flex; gap: 8px; align-items: center; margin: 0; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 10px; color: var(--muted); font-size: var(--fs-s); }
+.legend span { display: inline-flex; gap: 6px; align-items: center; }
 .legend svg { width: 14px; height: 14px; flex: none; }
-.sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; margin-right: 4px; }
 table { border-collapse: collapse; font-size: var(--fs-s); color: var(--muted); }
-td { padding: 4px 14px 4px 0; vertical-align: top; }
+td { padding: 3px 14px 3px 0; }
 td:first-child { white-space: nowrap; }
 </style>
 </head>
@@ -60,95 +52,64 @@ td:first-child { white-space: nowrap; }
   </nav>
 </header>
 
+
 <main class="container about">
   <h1>About</h1>
-  <p>Fan-made tools for versus block stacking. Not affiliated with or endorsed by TETR.IO or osk.</p>
-  <nav class="toc" aria-label="On this page">
-    <a href="#privacy">Your files</a><a href="#eval">The win chance</a><a href="#tests">How it was tested</a>
-    <a href="#grades">No move grades</a><a href="#reading">Reading a review</a><a href="#keys">Keys</a>
-    <a href="#rules">Rules in the labs</a><a href="#credits">Credits</a>
-  </nav>
+  <p>Fan-made tools for versus Tetris. Not affiliated with TETR.IO or osk.</p>
 
   <section id="privacy">
     <h2>Your files</h2>
     <ul>
-      <li>Replays are rebuilt and reviewed in your browser. Nothing is uploaded.</li>
-      <li>Notes are kept in this browser only. Use Export and Import to move them.</li>
-      <li>Names in a file are shown as plain text. <b>Hide names</b> shows Player A and Player B instead.</li>
-      <li>Each round is rebuilt from the replay's inputs and checked against the results the replay records. A round that doesn't match isn't shown.</li>
+      <li>Replays are rebuilt in your browser. Nothing is uploaded.</li>
+      <li>Notes stay in this browser. Use Export and Import to move them.</li>
+      <li><b>Hide names</b> shows Player A and Player B.</li>
     </ul>
   </section>
 
   <section id="eval">
-    <h2>The win chance</h2>
-    <p>A score in lines of garbage, turned into a chance. Every 10 lines ahead triples the odds. For each player it adds up:</p>
+    <h2>What the eval looks at</h2>
     <ul>
-      <li>room left: stack height plus incoming garbage</li>
-      <li>rows with covered holes, bumpiness</li>
-      <li>B2B, surge charge, combo, open wells</li>
-      <li>a ready T-spin double or quad</li>
-      <li>attack in the last 10 s, and attack sent this round</li>
-      <li>speed: pieces in the last 10 s, and pieces per second so far</li>
+      <li><b>Board:</b> room left (stack plus incoming garbage), holes, bumpiness, wells.</li>
+      <li><b>Attack:</b> attacks ready, B2B, surge, combo, and garbage sent.</li>
+      <li><b>Speed:</b> pieces in the last 10 s and pieces per second.</li>
     </ul>
-    <p style="margin-top:10px">Then one confidence factor scales the whole lead. Early in a round the eval holds back (a lead counts ×0.78 at the start, in full from 20 s). When either player is close to topping out, it gets surer (up to ×1.65). Why shows it as its own line, so the lines still add up.</p>
-    <p>The weights (M7) were fitted on 3,857 rounds of Tetra League replays, mostly SS to X+. It doesn't know who the better player is, and it doesn't look ahead.</p>
-    <h3>Right now</h3>
-    <p>The four bars group those parts: room and board shape, attack ready, output and speed, attack sent. Each bar leans toward the player it helps, in lines.</p>
+    <p style="margin-top:8px">The parts add up to a lead in lines, and every 10 lines triples the odds. It holds back early in a round and gets surer when someone is close to topping out.</p>
   </section>
 
   <section id="tests">
     <h2>How it was tested</h2>
-    <p>Once, on 955 rounds of Season 2 Tetra League (99 matches, 92 players, one week), ranked <b>SS to X+</b>. None of those players were used for fitting. <b>It isn't proven for lower ranks</b>: it was only tested on SS to X+, so expect it to be less accurate the further a match is from there.</p>
-    <p>Scores are log loss: lower is better, and always saying 50% scores 0.693. Ranges are 95% intervals.</p>
-    <div class="verdict">
-      <div><span class="tag pass">Passed</span><b>Main score</b>0.615, against 0.627 for the previous fitted eval (M6), 0.776 for the hand-set eval, 0.660 for a net-garbage count and 0.693 for always 50%. Every difference had its whole interval below 0.</div>
-      <div><span class="tag pass">Passed</span><b>Early check: the first 20 s</b>0.667, better than always 50% (the difference was −0.026, interval −0.045 to −0.007; it had to stay under +0.01).</div>
-      <div><span class="tag pass">Passed</span><b>Close to topping out</b>When either player had 6 rows of room or less: 0.545, against 0.559 for M6.</div>
-      <div><span class="tag unk">Weak spot</span><b>X+ players, first 20 s</b>No better than always 50% (+0.003, interval −0.026 to +0.031). At the top rank, the opening seconds tell it nothing yet.</div>
-      <div><span class="tag unk">Weak spot</span><b>The last 3 s</b>0.344, the same as M6. The hand-set eval was sharper right at the end (0.311).</div>
-    </div>
-    <p>The previous eval (M6) failed its early check in an earlier test, and that test can't be reused. This one was set up the same way, with the rules written before it ran.</p>
-    <h3>When to trust it</h3>
+    <p>Once, on 955 Tetra League rounds from 92 players it had never seen, ranked SS to X+, with the pass rules set in advance. It beat all four baselines, including the previous version, which had failed its early check. When it said 70–80%, that player won 73% of the time. It isn't tested on lower ranks.</p>
     <ul>
-      <li>When it said 60–70%, the favoured player won 64%; at 70–80%, 73%; at 80–90%, 83%.</li>
-      <li>It gets better as a round goes on: 0.689 in the first 10 s, 0.526 from 40 s on.</li>
-      <li>Over a whole round, the player it favoured won 64% of the time.</li>
+      <li><b>X+ players, first 20 s:</b> no better than 50%.</li>
+      <li><b>Last 3 s:</b> no sharper than the previous version.</li>
     </ul>
   </section>
 
   <section id="grades">
     <h2>No move grades</h2>
-    <p>Move grading (Best to Blunder) was built and tested in two blind reviews. For both versions, the suggested move was judged better than or equal to the played move only 10 times out of 20. So grades are left out.</p>
+    <p>A move grader was built, but in two blind reviews its suggestions were no better than the moves played, so it was cut.</p>
   </section>
 
   <section id="reading">
     <h2>Reading a review</h2>
     <ul>
-      <li><span class="sw" style="background:var(--pa)"></span><span class="sw" style="background:var(--pb)"></span>Each player keeps one colour: name, eval bar, graph and stats.</li>
-      <li>The eval bar and the graph split 100% between the two players. The line is the first player's chance.</li>
-      <li>Shaded: the first 20 s, where the eval is least sure (for X+ players, no better than 50%).</li>
-      <li>Garbage meter, left of each board: red can enter now, orange is still on its way.</li>
-      <li>Outline under the falling piece: where it would land. White outline when paused: the piece that just locked.</li>
-      <li>Key moments: spikes, kill-spikes, surge releases, All Clears, round ends, and swings (the win chance moving 15 points within 2 s; none marked in the first 20 s).</li>
-      <li>Stats: rates use each player's own time. Match rates use total time, as TETR.IO does.</li>
-      <li>Why: compares two moments, part by part. Click a swing or drag on the graph (Range, or Shift-drag) to pick your own.</li>
+      <li>Each player keeps one colour. The bar and graph split 100% between them.</li>
+      <li>The first 20 s are shaded: the eval is least sure there.</li>
+      <li><b>Why</b> compares two moments, part by part. Click a swing or drag on the graph to pick your own.</li>
     </ul>
-    <h3>Graph markers</h3>
-    <ul class="legend">
-      <li><svg viewBox="0 0 14 14"><polygon points="7,2 12,11 2,11" fill="#9aa1ac"/></svg>Spike</li>
-      <li><svg viewBox="0 0 14 14"><polygon points="7,4 10.5,10 3.5,10" fill="#9aa1ac"/><circle cx="7" cy="8" r="5.6" fill="none" stroke="#e8eaee" stroke-width="1.3"/></svg>Kill-spike</li>
-      <li><svg viewBox="0 0 14 14"><polygon points="7,2 12,7 7,12 2,7" fill="#9aa1ac"/></svg>Surge release</li>
-      <li><svg viewBox="0 0 14 14"><polygon points="7,1.5 8.6,5.4 12.8,5.6 9.5,8.2 10.6,12.3 7,10 3.4,12.3 4.5,8.2 1.2,5.6 5.4,5.4" fill="#9aa1ac"/></svg>All Clear</li>
-      <li><svg viewBox="0 0 14 14"><path d="M7 3v8" stroke="#9aa1ac" stroke-width="2"/><polygon points="7,1 10,5 4,5" fill="#9aa1ac"/><polygon points="7,13 10,9 4,9" fill="#9aa1ac"/></svg>Big swing</li>
-      <li><svg viewBox="0 0 14 14"><rect x="3" y="3" width="8" height="8" fill="#9aa1ac"/></svg>Round end</li>
-      <li><svg viewBox="0 0 14 14"><circle cx="7" cy="7" r="4" fill="#e8eaee"/></svg>Your note</li>
-    </ul>
-    <p style="margin-top:10px">Marker colour: whose moment it is (for a swing, who gained).</p>
+    <div class="legend" aria-label="Graph markers">
+      <span><svg viewBox="0 0 14 14" aria-hidden="true"><polygon points="7,2 12,11 2,11" fill="#9aa1ac"/></svg>Spike</span>
+      <span><svg viewBox="0 0 14 14" aria-hidden="true"><polygon points="7,4 10.5,10 3.5,10" fill="#9aa1ac"/><circle cx="7" cy="8" r="5.6" fill="none" stroke="#e8eaee" stroke-width="1.3"/></svg>Kill-spike</span>
+      <span><svg viewBox="0 0 14 14" aria-hidden="true"><polygon points="7,2 12,7 7,12 2,7" fill="#9aa1ac"/></svg>Surge release</span>
+      <span><svg viewBox="0 0 14 14" aria-hidden="true"><polygon points="7,1.5 8.6,5.4 12.8,5.6 9.5,8.2 10.6,12.3 7,10 3.4,12.3 4.5,8.2 1.2,5.6 5.4,5.4" fill="#9aa1ac"/></svg>All Clear</span>
+      <span><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M7 3v8" stroke="#9aa1ac" stroke-width="2"/><polygon points="7,1 10,5 4,5" fill="#9aa1ac"/><polygon points="7,13 10,9 4,9" fill="#9aa1ac"/></svg>Big swing</span>
+      <span><svg viewBox="0 0 14 14" aria-hidden="true"><rect x="3" y="3" width="8" height="8" fill="#9aa1ac"/></svg>Round end</span>
+      <span><svg viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="4" fill="#e8eaee"/></svg>Your note</span>
+    </div>
   </section>
 
   <section id="keys">
     <h2>Keys</h2>
-    <h3>Match Review</h3>
     <table>
       <tr><td><kbd>Space</kbd></td><td>play / pause</td></tr>
       <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>one piece</td></tr>
@@ -157,26 +118,14 @@ td:first-child { white-space: nowrap; }
       <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>previous / next round</td></tr>
       <tr><td><kbd>1</kbd>–<kbd>4</kbd></td><td>note: good, bad, eval wrong, eval right</td></tr>
     </table>
-    <p style="margin-top:10px"><code>review.html#round=2&amp;t=45</code> opens a moment of the next match you open; <code>#demo</code> opens the demo.</p>
-    <h3>Bot Lab</h3>
-    <p><kbd>Enter</kbd> start, <kbd>R</kbd> restart. Every game key can be changed under Keys. In the console, <code>stackLab.player.snapshot()</code> gives the current position.</p>
-  </section>
-
-  <section id="rules">
-    <h2>Rules in the labs</h2>
-    <ul>
-      <li>Normal rotations use the standard SRS kick tables.</li>
-      <li>The 180 table is simplified. TETR.IO uses its own SRS+ kicks, so 180 results may differ.</li>
-      <li>Attack, combo and garbage values are common guideline-style numbers, not an exact copy of any one game.</li>
-      <li>Match Review doesn't use these: it rebuilds each replay with Triangle.js's engine, using that replay's own settings.</li>
-    </ul>
+    <p style="margin-top:8px">Bot Lab: <kbd>Enter</kbd> start, <kbd>R</kbd> restart; other keys can be changed under Keys.</p>
   </section>
 
   <section id="credits">
     <h2>Credits</h2>
     <ul>
-      <li>Replays are rebuilt with the engine from Triangle.js (MIT license; notices in <a href="vendor/teto-engine.js">vendor/teto-engine.js</a>).</li>
-      <li>Found a bug or a wrong eval? <a href="https://github.com/houseguest/Stack-Labs/issues/new" target="_blank" rel="noopener noreferrer">Send feedback</a>. Only attach a replay if you're happy to share it: it holds both players' names.</li>
+      <li>Replays are rebuilt with the engine from Triangle.js (MIT; notices in <a href="vendor/teto-engine.js">vendor/teto-engine.js</a>).</li>
+      <li>Found a bug? <a href="https://github.com/houseguest/Stack-Labs/issues/new" target="_blank" rel="noopener noreferrer">Send feedback</a>. A replay holds both players' names, so only attach one you're happy to share.</li>
     </ul>
   </section>
 </main>
