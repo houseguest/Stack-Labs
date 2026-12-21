@@ -20,13 +20,14 @@ An eval bar for versus Tetris. Drop in a TETR.IO replay and see each player's ch
 
 ## Tech
 
-Plain JavaScript, HTML and CSS with no framework or build step; the model is fitted and tested in Node.js with no libraries.
+Plain JavaScript, HTML and CSS, with no framework or build step. The model is a logistic regression, fitted and tested in Node.js with no libraries.
 
 ## Run it
 
-Open `index.html` in a browser. For the tools and tests, install Node.js and run `npm install`.
-Run one test with `node tests/engine.test.js`, or all of them with `for f in tests/*.test.js; do node "$f"; done` (bash).
-In PowerShell: `Get-ChildItem tests\*.test.js | ForEach-Object { node $_.FullName }`.
+- Open `index.html` in a browser. Nothing to install.
+- For the tools and tests: install Node.js, then run `npm install`.
+- Run all tests in bash: `for f in tests/*.test.js; do node "$f"; done`
+- Or in PowerShell: `Get-ChildItem tests\*.test.js | ForEach-Object { node $_.FullName }`
 
 ## More
 
