@@ -156,6 +156,34 @@ test('labels and stats match every stored stat the replay has (compareStats)', (
   assert.deepStrictEqual(st.map(s => s.seconds), [2069 / 60, 2069 / 60]);
 });
 
+test('compareStats: a replay with its numbers rounded to 7 digits passes; a wrong APM or end time still fails', () => {
+  // Some replay files store every number rounded to 7 digits.
+  const round7 = x => (typeof x === 'number' && !Number.isInteger(x) ? Number(x.toPrecision(7))
+    : Array.isArray(x) ? x.map(round7)
+      : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, round7(v)])) : x);
+  const rounded = round7(fixture);
+  assert.notDeepStrictEqual(rounded, fixture);
+  const r7 = TT.rebuildRound(rounded, 0);
+  assert.deepStrictEqual(TT.checkRound(r7), []);
+  assert.deepStrictEqual(TT.compareStats(r7), []);
+
+  // The problems found after changing one player's stored numbers (the rebuilt timeline stays the same).
+  const problemsWith = (i, change) => {
+    const stats = JSON.parse(JSON.stringify(res.storedStats)), agg = JSON.parse(JSON.stringify(res.storedAggregate));
+    change(stats[i], agg[i]);
+    return TT.compareStats(Object.assign({}, res, { storedStats: stats, storedAggregate: agg }));
+  };
+  const FRAME = 1000 / 60;
+  const only = (problems, start) => { assert.strictEqual(problems.length, 1); assert.ok(problems[0].startsWith(start), problems[0]); };
+  for (const i of [0, 1]) {
+    only(problemsWith(i, (st, agg) => { agg.apm *= 1.001; }), `player ${i}: apm`);
+    only(problemsWith(i, st => { st.finaltime -= FRAME; }), `player ${i}: end frame`);
+  }
+  // One frame late is tested on player 1 only: player 0's stored time is exactly on a frame, where the rounding
+  // allowance also accepts the frame before.
+  only(problemsWith(1, st => { st.finaltime += FRAME; }), 'player 1: end frame');
+});
+
 test("the fixture's 10-line kill-spike, right at the threshold", () => {
   assert.strictEqual(CONFIG.spike.minLines, 10);
   const { spikes } = L.labelRound(tl);

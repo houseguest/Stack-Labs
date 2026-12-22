@@ -451,9 +451,10 @@ function asStored(st) {
 const storedValue = (stats, key) => key.split('.').reduce((o, k) => o[k], stats);
 
 // Compares the timeline's labels and stats (stats.js) with the replay's stored stats. Returns a list of problems.
-// Exact: every key in asStored, and end frame = stored finaltime rounded down to a frame.
-// APM/PPS/VS against aggregatestats: relative 1e-9, because no order of float operations reproduces TETR.IO's
-// last digit for every player (their integer inputs are all checked exactly above).
+// Some replay files store numbers rounded to 7 digits (103.30932), so the non-integer ones can't be compared exactly:
+// - APM/PPS/VS against aggregatestats: relative 1e-6 (their integer inputs are all checked exactly, here and in checkRound);
+// - end frame = stored finaltime rounded down to a frame, after moving it at most 0.01 frame either way.
+// Exact: every key in asStored.
 // Surge (nothing is stored for it): surgeReleased > 0 exactly where a charged B2B broke, and while the garbage
 // multiplier is still at its starting 1 it equals the charge held before.
 function compareStats(res) {
@@ -467,11 +468,13 @@ function compareStats(res) {
       const want = storedValue(stored, k);
       if (mine[k] !== want) bad.push(`player ${i}: ${k} from the timeline ${mine[k]}, stored ${want}`);
     }
-    const finalFrame = Math.floor(stored.finaltime * 60 / 1000 + 1e-6);
-    if (st.end.frame !== finalFrame) bad.push(`player ${i}: end frame ${st.end.frame}, stored finaltime is frame ${finalFrame}`);
+    const exact = stored.finaltime * 60 / 1000;
+    if (st.end.frame !== Math.floor(exact - 0.01) && st.end.frame !== Math.floor(exact + 0.01)) {
+      bad.push(`player ${i}: end frame ${st.end.frame}, stored finaltime is frame ${Math.floor(exact + 0.01)}`);
+    }
     for (const [k, key] of [['apm', 'apm'], ['pps', 'pps'], ['vs', 'vsscore']]) {
       const a = st[k], b = agg[key];
-      if (!(Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b)))) bad.push(`player ${i}: ${k} from the timeline ${a}, stored ${b}`);
+      if (!(Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(b)))) bad.push(`player ${i}: ${k} from the timeline ${a}, stored ${b}`);
     }
     const recs = tl.placements.filter(r => r.player === i);
     recs.forEach((r, k) => {
